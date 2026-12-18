@@ -126,6 +126,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         emul.c
         console_input.c
         console_menu.c
+        console_content.c
+        console_draw.c
         fb.c
         fb_blit.c
         fb_blit_asm.S

@@ -275,9 +275,9 @@ Only one program can hold the probe: no other `swd.py` command works while a ses
 
 ```bash
 tools/dev/mdfw.sh build                                                   # build/md-console.mdfw
-python3 tools/dev/hatari_run.py --expect tools/dev/scripts/menu-controls.exp --name menu
-python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-controls.exp
-python3 tools/dev/hatari_run.py --record --expect tools/dev/scripts/menu-controls.exp  # run.avi, with sound
+python3 tools/dev/hatari_run.py --sd build/sample --expect tools/dev/scripts/menu-controls.exp --name menu
+python3 tools/dev/hatari_run.py --machine st --sd build/sample --expect tools/dev/scripts/menu-controls.exp
+python3 tools/dev/hatari_run.py --record --sd build/sample --expect tools/dev/scripts/menu-controls.exp  # run.avi, with sound
 ```
 
 md-console's firmware in EmuMD's Hatari (`emu/README.md`), headless, one folder per run under
@@ -291,6 +291,18 @@ event: in fast-forward a host-timed hold is seconds of the ST's time, and ESC to
 release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04), `megaste`
 (TOS 2.06); the paths default to the repository's and the environment overrides them (`HATARI`,
 `TOS_STE`, `TOS_ST`, `TOS_MSTE`, `RUNS`).
+
+## A picture on screen as its file says: `check_picture.py`
+
+```bash
+python3 tools/dev/hatari_run.py --sd build/sample --expect tools/dev/scripts/hero-row.exp --name hero
+python3 tools/dev/check_picture.py tools/dev/logs/runs/<run>/shots/first.png \
+    build/sample/console/GAME/<id>.PIC
+```
+
+Compares a screenshot with a sample picture pixel for pixel (each colour reduced to the ST's 3 bits a
+channel): by default the screen's rows 0..77 with the picture's rows from 30, the hero's top, which
+nothing is drawn over. The firmware logs each hero's id (`menu: hero T-bird (99DF74D3)`).
 
 ## The content server: `content_server.py`
 
@@ -318,6 +330,7 @@ bytes and milliseconds to `tools/dev/logs/content_server.log`, so a prefetch ord
 | `flash.sh` | md-framebuffer-template, plus `--reset-st` from md-chorensa | `0af40ae`, `af73cbb` |
 | `gdb/console.gdb` | written here, after vcs-rom-emulator's `gdb/vcsrom.gdb` | |
 | `content_server.py` | written here, after md-rom-emulator's `testserver.py` (itself from md-browser's) | |
+| `check_picture.py` | written here | |
 | `hatari_run.py` | md-chorensa's `tools/re/hatari_run.py`, with this repository's paths in place of its config file, borders off | `0694d25` |
 | `mdfw.sh`, `build_hatari_fork.sh`, `hatari_fork.cmake` | md-drives-emulator (`mdfw.sh` without its card-logic step) | `cbb0389` |
 

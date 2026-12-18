@@ -24,6 +24,7 @@
 #include "audio.h"
 #include "commemul.h"
 #include "debug.h"
+#include "console_content.h"
 #include "console_menu.h"
 #include "devhooks.h"
 #include "fb.h"
@@ -146,6 +147,7 @@ void emul_start() {
 
   // md-console's menu: the input mode (the keyboard and both joystick
   // ports) and its first state. ESC still leaves to GEM (ikbd.c).
+  console_content_init(folderName);
   console_menu_init();
 
   // Main loop:
