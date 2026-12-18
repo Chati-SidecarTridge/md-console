@@ -47,11 +47,11 @@ typedef struct {
 typedef struct {
   uint8_t keys;      /* directions held on the keyboard, bit per button */
   uint8_t stick;     /* directions held on the joysticks */
-  uint8_t pending;   /* directions pressed since the last poll: one action
-                        each, even if already released (a quick tap) */
+  uint8_t pending[CONSOLE_DIRECTIONS + 1]; /* presses not yet given, per
+                        button (fire last): every press acts once, even if
+                        released before the poll, even several in one */
   bool fire_key;     /* space held */
   bool fire_stick;   /* a stick's fire held */
-  bool fire_pending; /* fire pressed since the last poll */
   int8_t held;       /* the direction that repeats (the last pressed), -1 */
   uint32_t held_since;
   uint32_t next_at;  /* when it repeats next */
@@ -67,6 +67,10 @@ void console_input_key(console_input_t *in, uint8_t scancode, bool press,
  * at now_ms. */
 void console_input_sticks(console_input_t *in, uint8_t state,
                           uint32_t now_ms);
+
+/* Whether a direction is held now (keys or sticks): while it is, the menu
+ * loads no pictures. */
+bool console_input_holding(const console_input_t *in);
 
 /* The actions due at now_ms, at most `max`: a new press at once, then the
  * held direction's repeats. Returns how many were written. */

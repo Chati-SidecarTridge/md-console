@@ -57,6 +57,37 @@ int console_index_count(char letter) {
   return le16(head + 6);
 }
 
+int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max) {
+  char path[PATH_MAX_LEN];
+  index_path(letter, path);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return -1;
+  /* Records 4 at a time (384 bytes of core 0's 4 KB stack), one open for
+   * the letter. */
+  uint8_t buf[4 * RECORD_BYTES];
+  UINT got = 0;
+  int n = -1;
+  if (f_read(&f, buf, INDEX_HEADER, &got) == FR_OK && got == INDEX_HEADER &&
+      memcmp(buf, "MDCI", 4) == 0 && le16(buf + 8) == RECORD_BYTES) {
+    int count = le16(buf + 6);
+    if (count > max) count = max;
+    n = 0;
+    while (n < count) {
+      int batch = count - n < 4 ? count - n : 4;
+      if (f_read(&f, buf, (UINT)batch * RECORD_BYTES, &got) != FR_OK ||
+          got != (UINT)batch * RECORD_BYTES) {
+        break;
+      }
+      for (int i = 0; i < batch; i++, n++) {
+        ids[n] = le32(buf + i * RECORD_BYTES);
+        flags[n] = buf[i * RECORD_BYTES + 91];
+      }
+    }
+  }
+  f_close(&f);
+  return n;
+}
+
 /* A fixed-width text field, NUL-terminated. */
 static void text_field(char *dst, const uint8_t *src, unsigned n) {
   memcpy(dst, src, n);

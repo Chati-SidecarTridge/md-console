@@ -3,6 +3,28 @@
 expect hello ST hello #1: machine
 video
 expect session menu: new ST session
+sleep 1
+# the menu starts at A; the sample's pictures are B's and T's: nineteen letters down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect t menu: DOWN at T 1
 sleep 2
 shot first
 key right

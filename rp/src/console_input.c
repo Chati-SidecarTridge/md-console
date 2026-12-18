@@ -7,6 +7,7 @@
 #include "console_input.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "ikbd_demux.h" /* IKBD_JOY_* */
 
@@ -50,7 +51,7 @@ static void update_held(console_input_t *in, uint8_t before,
   uint8_t pressed = now_held & (uint8_t)~before;
   for (int b = 0; b < (int)CONSOLE_DIRECTIONS; b++) {
     if (pressed & (1u << b)) {
-      in->pending |= (uint8_t)(1u << b);
+      if (in->pending[b] < 255u) in->pending[b]++;
       in->held = (int8_t)b;
       in->held_since = now_ms;
       in->next_at = now_ms + CONSOLE_REPEAT_DELAY_MS;
@@ -72,10 +73,9 @@ static void update_held(console_input_t *in, uint8_t before,
 void console_input_init(console_input_t *in) {
   in->keys = 0;
   in->stick = 0;
-  in->pending = 0;
+  memset(in->pending, 0, sizeof in->pending);
   in->fire_key = false;
   in->fire_stick = false;
-  in->fire_pending = false;
   in->held = -1;
   in->held_since = 0;
   in->next_at = 0;
@@ -86,7 +86,10 @@ void console_input_key(console_input_t *in, uint8_t scancode, bool press,
   int b = button_of_scancode(scancode);
   if (b < 0) return;
   if (b == CONSOLE_FIRE) {
-    if (press && !in->fire_key && !in->fire_stick) in->fire_pending = true;
+    if (press && !in->fire_key && !in->fire_stick &&
+        in->pending[CONSOLE_FIRE] < 255u) {
+      in->pending[CONSOLE_FIRE]++;
+    }
     in->fire_key = press;
     return;
   }
@@ -102,7 +105,10 @@ void console_input_key(console_input_t *in, uint8_t scancode, bool press,
 void console_input_sticks(console_input_t *in, uint8_t state,
                           uint32_t now_ms) {
   bool fire = (state & IKBD_JOY_FIRE) != 0;
-  if (fire && !in->fire_stick && !in->fire_key) in->fire_pending = true;
+  if (fire && !in->fire_stick && !in->fire_key &&
+      in->pending[CONSOLE_FIRE] < 255u) {
+    in->pending[CONSOLE_FIRE]++;
+  }
   in->fire_stick = fire;
   uint8_t before = in->keys | in->stick;
   in->stick = directions_of_stick(state);
@@ -118,22 +124,24 @@ static uint32_t repeat_gap(int b, uint32_t since, uint32_t now) {
   return CONSOLE_REPEAT_FASTEST_MS;
 }
 
+bool console_input_holding(const console_input_t *in) {
+  return (in->keys | in->stick) != 0;
+}
+
 unsigned console_input_poll(console_input_t *in, uint32_t now_ms,
                             console_action_t *out, unsigned max) {
   unsigned n = 0;
-  if (in->fire_pending && n < max) {
-    out[n].button = CONSOLE_FIRE;
-    out[n].fast = false;
-    n++;
-    in->fire_pending = false;
-  }
-  /* Every press since the last poll, once, even if already released. */
-  for (int b = 0; b < (int)CONSOLE_DIRECTIONS && n < max; b++) {
-    if (in->pending & (1u << b)) {
+  /* Every press since the last poll, once each, even if already released;
+   * what does not fit in `max` waits for the next poll. Fire first. */
+  static const int order[] = {CONSOLE_FIRE, CONSOLE_UP, CONSOLE_DOWN,
+                              CONSOLE_LEFT, CONSOLE_RIGHT};
+  for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++) {
+    int b = order[i];
+    while (in->pending[b] && n < max) {
       out[n].button = (console_button_t)b;
       out[n].fast = false;
       n++;
-      in->pending &= (uint8_t)~(1u << b);
+      in->pending[b]--;
     }
   }
   /* The held direction's repeat: one per poll at most, so a late poll does

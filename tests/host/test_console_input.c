@@ -140,6 +140,33 @@ static void quick_taps(void) {
   CHECK_EQ(a[0].button, CONSOLE_FIRE);
   CHECK_EQ(a[1].button, CONSOLE_RIGHT);
   CHECK_EQ(console_input_poll(&in, 1000, a, 4), 0u);
+  /* Three taps of one direction between two polls: three actions. */
+  for (uint32_t t = 2000; t < 2006; t += 2) {
+    console_input_key(&in, CONSOLE_SCAN_DOWN, true, t);
+    console_input_key(&in, CONSOLE_SCAN_DOWN, false, t + 1);
+  }
+  n = console_input_poll(&in, 2020, a, 4);
+  CHECK_EQ(n, 3u);
+  /* More than a poll takes: the rest at the next one. */
+  for (uint32_t t = 3000; t < 3012; t += 2) {
+    console_input_key(&in, CONSOLE_SCAN_RIGHT, true, t);
+    console_input_key(&in, CONSOLE_SCAN_RIGHT, false, t + 1);
+  }
+  CHECK_EQ(console_input_poll(&in, 3020, a, 4), 4u);
+  CHECK_EQ(console_input_poll(&in, 3040, a, 4), 2u);
+}
+
+static void holding(void) {
+  console_input_t in;
+  console_input_init(&in);
+  CHECK(!console_input_holding(&in));
+  console_input_key(&in, CONSOLE_SCAN_DOWN, true, 0);
+  CHECK(console_input_holding(&in));
+  console_input_sticks(&in, IKBD_JOY_LEFT, 10);
+  console_input_key(&in, CONSOLE_SCAN_DOWN, false, 20);
+  CHECK(console_input_holding(&in));
+  console_input_sticks(&in, IKBD_JOY_FIRE, 30); /* fire is not a direction */
+  CHECK(!console_input_holding(&in));
 }
 
 static void counter_wraps(void) {
@@ -158,6 +185,7 @@ int main(void) {
   fire_once_a_press();
   keys_and_sticks();
   quick_taps();
+  holding();
   counter_wraps();
   TEST_END();
 }

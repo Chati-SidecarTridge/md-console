@@ -1,0 +1,51 @@
+# Browsing by letter over the sample (--sd build/sample): up and down change
+# letter, each letter keeps its focus, the ends of the alphabet hold.
+expect hello ST hello #1: machine
+video
+expect session menu: new ST session
+sleep 2
+shot a
+key down
+expect b menu: DOWN at B 1
+key right
+key right
+key right
+expect b4 menu: RIGHT at B 4
+sleep 1
+shot b4
+key up
+expect a menu: UP at A 1
+key down
+expect b-again menu: DOWN at B 4
+# held down: a letter every 150 ms to Z, where it stays (30 s: a plain ST runs at
+# about a fifth of its speed in this emulation, and needs about 4 s of its time)
+hold down 30
+expect z menu: DOWN at Z
+shot z
+hold up 30
+expect zero menu: UP at 0
+shot zero
+# twenty letters down from 0: T
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect t menu: DOWN at T 1
+sleep 2
+shot t

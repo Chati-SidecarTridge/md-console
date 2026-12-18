@@ -47,6 +47,11 @@ void console_content_init(const char *folder);
  * 'A'..'Z'); -1 when the index is not on the card. */
 int console_index_count(char letter);
 
+/* A letter's game ids and flags, in its index's order, in one pass through
+ * the file: at most `max`. Returns how many, or -1 when the index is not on
+ * the card. */
+int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max);
+
 /* The k-th record of a letter's index. */
 bool console_index_record(char letter, unsigned k, console_game_t *out);
 
