@@ -1,0 +1,50 @@
+# The preview over the sample (run with --sd build/sample): fire on a tile
+# opens it, the action bar fills while the disks "arrive" (a stand-in until
+# downloads exist: two seconds a disk), left and right step through the
+# shots, up goes back with the focus kept. Run it with --realtime: the RP's
+# clock is the emulation's, which fast-forward runs ahead of the script's.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key down
+expect b menu: DOWN at B 1
+expect hero menu: hero B17 Flying Fortress
+key space
+expect open menu: FIRE at B 1, preview of B17 Flying Fortress
+sleep 1
+shot getting
+key space
+expect early menu: FIRE not ready, B17
+expect ready menu: disks of B17 Flying Fortress Microprose here
+sleep 1
+shot ready
+key space
+expect play menu: PLAY B17
+key right
+expect one-shot menu: RIGHT in the preview, shot 1 of 1
+key up
+expect back menu: UP in the preview, back at B 1
+expect rehero menu: hero B17 Flying Fortress
+key right
+expect baal menu: RIGHT at B 2
+expect baal-hero menu: hero Baal
+key space
+expect baal-open menu: FIRE at B 2, preview of Baal
+sleep 1
+shot baal-title
+key right
+expect play-shot menu: RIGHT in the preview, shot 2 of 3
+sleep 1
+shot baal-play
+key right
+expect menu-shot menu: RIGHT in the preview, shot 3 of 3
+sleep 1
+shot baal-menu
+key right
+expect wrap menu: RIGHT in the preview, shot 1 of 3
+key left
+expect wrap-back menu: LEFT in the preview, shot 3 of 3
+key up
+expect browse menu: UP in the preview, back at B 2
+key right
+expect kept menu: RIGHT at B 3

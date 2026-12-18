@@ -23,10 +23,13 @@ key up
 expect up menu: UP at 0 1
 key down
 expect down menu: DOWN at A 1
+# space opens the preview, the stick's fire acts in it, up goes back
 key space
-expect fire-key menu: FIRE at A 1
+expect fire-key menu: FIRE at A 1, preview of
 fire
-expect fire-stick menu: FIRE at A 1
+expect fire-stick menu: (PLAY|FIRE not ready)
+key up
+expect back menu: UP in the preview, back at A 1
 # long enough for a second of the ST's time on every machine (a plain ST emulates slower)
 hold right 8
 expect held menu: RIGHT \(fast\) at A

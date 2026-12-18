@@ -69,13 +69,36 @@ static uint32_t s_fires;
 
 static console_game_t s_shown; /* the game in the hero */
 static bool s_has_shown;
-static uint8_t s_hero[HERO_ROWS * CONSOLE_PIC_ROW_BYTES];
+/* One memory area, two uses: browsing holds the hero's rows and the tiles,
+ * the preview the whole picture (it shows no tiles). Entering the preview
+ * empties the tile slots; leaving it reloads the hero. */
+static union {
+  struct {
+    uint8_t hero[HERO_ROWS * CONSOLE_PIC_ROW_BYTES];
+    tile_slot_t tiles[TILE_CACHE];
+  } browse;
+  uint8_t picture[CONSOLE_PIC_H * CONSOLE_PIC_ROW_BYTES];
+} s_mem;
+#define s_hero s_mem.browse.hero
+#define s_tiles s_mem.browse.tiles
 static bool s_hero_picture;
 static uint16_t s_palette[16];
 static uint8_t s_ground = 0, s_quiet = 7;
 
-static tile_slot_t s_tiles[TILE_CACHE];
 static uint32_t s_tick;
+
+/* The preview of the focused game: its shots (title, play, crackers' menu),
+ * the one shown, and the disks' state (a stand-in until downloads exist: the
+ * disks "arrive" over two seconds each, so the action bar's states show). */
+typedef enum { MODE_BROWSE, MODE_PREVIEW } menu_mode_t;
+static menu_mode_t s_mode = MODE_BROWSE;
+#define SHOTS_MAX 3
+static const char *s_shot_kind[SHOTS_MAX];
+static int s_shots, s_shot;
+static bool s_shot_loaded;
+static uint32_t s_disks_from; /* when the stand-in's "download" began */
+static bool s_disks_logged;
+#define STAND_IN_DISK_MS 2000u
 
 static const char *const k_names[] = {"UP", "DOWN", "LEFT", "RIGHT", "FIRE"};
 /* Until a picture brings its own: greys, white at 15. */
@@ -171,7 +194,37 @@ void console_menu_restart(void) {
   DPRINTF("menu: new ST session\n");
 }
 
+static void enter_preview(uint32_t now);
+static void leave_preview(void);
+static void show_shot(int k);
+static bool disks_here(uint32_t now);
+
 static void act(const console_action_t *a, uint32_t now) {
+  if (s_mode == MODE_PREVIEW) {
+    switch (a->button) {
+      case CONSOLE_LEFT:
+      case CONSOLE_RIGHT:
+        if (s_shots > 1) {
+          show_shot((s_shot + (a->button == CONSOLE_RIGHT ? 1 : s_shots - 1)) %
+                    s_shots);
+        }
+        break;
+      case CONSOLE_UP:
+        DPRINTF("menu: UP in the preview, back at %c %d\n", letter(),
+                s_focus + 1);
+        leave_preview();
+        return;
+      case CONSOLE_FIRE:
+        DPRINTF("menu: %s %s\n", disks_here(now) ? "PLAY" : "FIRE not ready,",
+                s_shown.title);
+        return;
+      default:
+        break;
+    }
+    DPRINTF("menu: %s in the preview, shot %d of %d\n", k_names[a->button],
+            s_shot + 1, s_shots);
+    return;
+  }
   int focus = s_focus, li = s_li;
   switch (a->button) {
     case CONSOLE_LEFT:
@@ -192,6 +245,14 @@ static void act(const console_action_t *a, uint32_t now) {
     }
     case CONSOLE_FIRE:
       s_fires++;
+      /* Fire opens the preview of the game in the hero (the focus, once its
+       * picture is there). */
+      if (s_count && s_has_shown && s_shown.id == s_ids[s_focus]) {
+        enter_preview(now);
+        DPRINTF("menu: FIRE at %c %d, preview of %s\n", letter(), s_focus + 1,
+                s_shown.title);
+        return;
+      }
       break;
   }
   if (s_focus != focus || s_li != li) s_focus_at = now;
@@ -309,6 +370,147 @@ static void draw_position(void) {
   }
 }
 
+/* ---- The preview ---- */
+
+static void show_shot(int k) {
+  uint32_t id = strcmp(s_shot_kind[k], "MNU") == 0 ? s_shown.menu_id : s_shown.id;
+  uint16_t pal[16];
+  s_shot = k;
+  s_shot_loaded = console_picture_load(id, s_shot_kind[k], 0, CONSOLE_PIC_H,
+                                       s_mem.picture, pal);
+  set_palette(s_shot_loaded ? pal : k_grey);
+}
+
+static void enter_preview(uint32_t now) {
+  s_mode = MODE_PREVIEW;
+  /* the picture takes the tiles' memory */
+  for (int i = 0; i < TILE_CACHE; i++) s_tiles[i].loaded = false;
+  s_shots = 0;
+  if (s_shown.flags & CONSOLE_HAS_TITLE) s_shot_kind[s_shots++] = "PIC";
+  if (s_shown.flags & CONSOLE_HAS_PLAY) s_shot_kind[s_shots++] = "PLY";
+  if (s_shown.flags & CONSOLE_HAS_MENU) s_shot_kind[s_shots++] = "MNU";
+  s_disks_from = now;
+  s_disks_logged = false;
+  if (s_shots) {
+    show_shot(0);
+  } else {
+    s_shot_loaded = false;
+  }
+}
+
+static void leave_preview(void) {
+  s_mode = MODE_BROWSE;
+  /* the hero's rows were overwritten: load them again */
+  s_has_shown = false;
+  show_game(s_focus);
+}
+
+/* The stand-in for the disks: all there after two seconds a disk. */
+static uint32_t disks_done_ms(uint32_t now) { return now - s_disks_from; }
+static bool disks_here(uint32_t now) {
+  unsigned disks = s_shown.disks ? s_shown.disks : 1;
+  return disks_done_ms(now) >= disks * STAND_IN_DISK_MS;
+}
+
+/* The game's short description, wrapped to the strip's lines on the server:
+ * none in the sample yet, so no lines. */
+static int description_lines(const char *lines[3]) {
+  (void)lines;
+  return 0;
+}
+
+static const char *shot_name(const char *kind) {
+  return strcmp(kind, "PIC") == 0   ? "Title screen"
+         : strcmp(kind, "PLY") == 0 ? "In play"
+                                    : "Crackers' menu";
+}
+
+/* The action bar: "Fire: play", or the disks arriving, the bar filling in
+ * white, its words white on the dark part and dark on the white part. */
+static void draw_action_bar(uint32_t now) {
+  const int x0 = 8, y0 = 186, w = W - 16, h = 11;
+  unsigned disks = s_shown.disks ? s_shown.disks : 1;
+  char label[32];
+  int end = x0 + w;
+  if (!disks_here(now)) {
+    uint32_t done = disks_done_ms(now);
+    unsigned disk = done / STAND_IN_DISK_MS + 1;
+    end = x0 + (int)((uint64_t)w * done / (disks * STAND_IN_DISK_MS));
+    if (disks > 1) {
+      snprintf(label, sizeof label, "Getting disk %u of %u", disk, disks);
+    } else {
+      snprintf(label, sizeof label, "Getting the disk");
+    }
+  } else {
+    snprintf(label, sizeof label, "Fire: play");
+  }
+  /* The dark bar and its words in white; then the filled part turned
+   * around: its words dark, everything else white. */
+  fb_fill_rect(x0, y0, w, h, s_ground);
+  console_draw_dither(x0, y0, w, 1, s_quiet);
+  console_draw_dither(x0, y0 + h - 1, w, 1, s_quiet);
+  console_draw_text(label, x0 + 4, y0 + 2, 1, 15, -1);
+  console_draw_text("Up: back", W - 12 - 64, y0 + 2, 1, 15, -1);
+  for (int y = y0; y < y0 + h; y++) {
+    for (int x = x0; x < end; x++) {
+      uint8_t *p = &fb_chunked_buffer[y * W + x];
+      *p = *p == 15 ? s_ground : 15;
+    }
+  }
+}
+
+static void draw_preview(uint32_t now) {
+  if (s_shot_loaded) {
+    console_draw_picture_rows(s_mem.picture, CONSOLE_PIC_H, 0);
+  } else {
+    fb_chunked_clear(s_ground);
+    console_draw_text("No picture for this game", 8, 40, 1, s_quiet, -1);
+  }
+  const char *lines[3];
+  int n = description_lines(lines);
+  int scale = strlen(s_shown.title) <= TITLE_2X_CHARS ? 2 : 1;
+  int desc_y = 150 - (n - 1) * 10, meta_y = n ? desc_y - 12 : 152;
+  int title_y = meta_y - 2 - 8 * scale, top = title_y - 2;
+  console_draw_dither(0, top - 8, W, 8, s_ground);
+  fb_fill_rect(0, top, W, FB_CHUNKED_H - top, s_ground);
+  console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
+  for (int k = 0; k < s_shots; k++) {
+    fb_fill_rect(W - 8 - (s_shots - k) * 6, top - 4, 4, 2,
+                 k == s_shot ? 15 : s_quiet);
+  }
+  const char *label = s_shots ? shot_name(s_shot_kind[s_shot]) : "";
+  int label_w = (int)strlen(label) * 8;
+  char facts[48], line[48];
+  if (s_shown.year) {
+    snprintf(facts, sizeof facts, "%u %s", (unsigned)s_shown.year,
+             s_shown.publisher);
+  } else {
+    snprintf(facts, sizeof facts, "%s", s_shown.publisher);
+  }
+  fit(line, sizeof line, facts, W - 24 - label_w);
+  console_draw_text(line, 8, meta_y, 1, n ? s_quiet : 15, -1);
+  console_draw_text(label, W - 8 - label_w, meta_y, 1, s_quiet, -1);
+  for (int k = 0; k < n; k++) {
+    console_draw_text(lines[k], 8, desc_y + k * 10, 1, 15, -1);
+  }
+  bool st = s_shown.flags & CONSOLE_WORKS_ST, ste = s_shown.flags & CONSOLE_WORKS_STE;
+  snprintf(facts, sizeof facts, "%s%s",
+           st && ste ? "Plays on the ST and the STE"
+           : ste    ? "Plays on the STE"
+                    : "Plays on the ST",
+           (s_shown.flags & CONSOLE_PATCHED) ? ", patched" : "");
+  console_draw_text(facts, 8, 164, 1, s_quiet, -1);
+  if (s_shown.disks > 1) {
+    snprintf(facts, sizeof facts, "%s, %u disks (SELECT)", s_shown.disk,
+             (unsigned)s_shown.disks);
+  } else {
+    snprintf(facts, sizeof facts, "%s", s_shown.disk);
+  }
+  fit(line, sizeof line, facts, W - 16);
+  console_draw_text(line, 8, 174, 1, s_quiet, -1);
+  draw_action_bar(now);
+}
+
 static void draw(void) {
   fb_chunked_clear(s_ground);
   draw_row();
@@ -323,6 +525,15 @@ static void draw(void) {
 void console_menu_frame(void) {
   uint32_t now = now_ms();
   read_controls(now);
+  if (s_mode == MODE_PREVIEW) {
+    if (!s_disks_logged && disks_here(now)) {
+      s_disks_logged = true;
+      DPRINTF("menu: disks of %s here\n", s_shown.title);
+    }
+    draw_preview(now);
+    fb_publish();
+    return;
+  }
   s_scroll = console_ease(s_scroll, console_row_scroll(s_focus));
   s_slide = console_ease(s_slide, 0);
   /* The hero follows a focus that has stayed, and never while a direction
