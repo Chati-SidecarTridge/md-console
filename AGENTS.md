@@ -45,7 +45,7 @@ Without the hardware, the firmware runs in EmuMD's Hatari (see `emu/README.md`),
 ```bash
 tools/dev/build_hatari_fork.sh                     # once: EmuMD's Hatari
 tools/dev/mdfw.sh build                            # build/md-console.mdfw
-python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-demo-esc.exp
+python3 tools/dev/hatari_run.py --machine st --sd build/sample --expect tools/dev/scripts/menu-controls.exp
 python3 tools/make_sample.py                       # build/sample (gitignored)
 python3 tools/dev/content_server.py --latency-ms 250 --kbps 150
 ```

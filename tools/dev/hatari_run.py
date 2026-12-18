@@ -283,6 +283,9 @@ def main() -> int:
            "--statusbar", "false", "--drive-led", "false", "--borders", "off",
            "--harddrive", "none", "--md-sd", str(sd),
            "--md-verbose", "off" if args.quiet_firmware else "on",
+           # Every log line as it comes: by default Hatari holds back a line identical to the one
+           # before (to count repeats), so the second of two equal firmware lines arrives late.
+           "--msg-repeat",
            "--screenshot-dir", str(run_dir / "shots")]
     if args.record:
         # run.avi from the start, or from the script's first `video` step (on a plain ST with

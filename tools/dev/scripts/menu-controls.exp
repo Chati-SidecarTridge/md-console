@@ -1,0 +1,41 @@
+# md-console's menu: the controls (run with --sd build/sample). Arrows act once
+# a tap, space and the stick's fire once a press, a held direction repeats
+# faster and faster, ESC leaves to GEM.
+expect hello ST hello #1: machine
+# with --record, run.avi starts here (a plain ST's recording from power-on stays blank)
+video
+expect session menu: new ST session
+sleep 1
+shot menu
+key right
+expect right1 menu: RIGHT at A 2
+key right
+expect right2 menu: RIGHT at A 3
+key left
+expect left menu: LEFT at A 2
+key left
+expect left2 menu: LEFT at A 1
+# at the row's start: the focus stays
+key left
+expect edge menu: LEFT at A 1
+# up from A is the letter before it, 0; down again finds A's focus
+key up
+expect up menu: UP at 0 1
+key down
+expect down menu: DOWN at A 1
+# fire acts on the game in the hero: give it time to arrive (its fade)
+sleep 1
+# space opens the preview, the stick's fire acts in it, up goes back
+key space
+expect fire-key menu: FIRE at A 1, preview of
+fire
+expect fire-stick menu: (PLAY|FIRE not ready)
+key up
+expect back menu: UP in the preview, back at A 1
+# long enough for a second of the ST's time on every machine (a plain ST emulates slower)
+hold right 8
+expect held menu: RIGHT \(fast\) at A
+shot held
+key esc
+sleep 10
+shot gem

@@ -1,0 +1,89 @@
+# A walk through md-console over the sample, to watch (run with --sd build/sample
+# --realtime --record): B and T browsed with the keys, previews opened with the
+# stick's fire and with space, their shots, back to browsing. Hatari drives no
+# stick directions headless (its keyboard joystick reads host keys): those
+# are tried on the device.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+video
+sleep 2
+key down
+expect b menu: DOWN at B 1
+sleep 1.5
+key right
+sleep 1
+key right
+sleep 1
+key right
+expect b4 menu: RIGHT at B 4
+sleep 2
+# the stick's fire opens the preview
+fire
+expect open-b menu: FIRE at B 4, preview of Back To The Future II
+sleep 3
+key right
+sleep 2
+key right
+sleep 2
+key up
+expect back-b menu: UP in the preview, back at B 4
+sleep 2
+hold right 1
+sleep 2
+key left
+sleep 2
+# down to T, a letter a step
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+key down
+sleep 0.4
+expect t menu: DOWN at T 1
+sleep 2
+key right
+sleep 1.5
+key right
+sleep 2
+key space
+expect open-t menu: FIRE at T 3, preview of
+sleep 3
+key right
+sleep 2
+key right
+sleep 2
+key up
+expect back-t menu: UP in the preview, back at T 3
+sleep 2
+shot end

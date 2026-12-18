@@ -1,0 +1,27 @@
+# A letter whose index is not on the card (run with a card without
+# console/INDEX/Q.IDX): faint on the rail, "Getting the list", empty frames.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+# sixteen letters down from A: Q
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect q menu: DOWN at Q 0
+sleep 2
+shot q
+key down
+expect r menu: DOWN at R 1
