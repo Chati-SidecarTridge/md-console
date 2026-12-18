@@ -19,6 +19,9 @@ Usage:
     python3 tools/dev/swd.py ikbd-log OUT [--seconds S] [--elf ELF]
     python3 tools/dev/swd.py stopwatch [--seconds S] [--elf ELF]
     python3 tools/dev/swd.py heap [--elf ELF] [--watch SECONDS] [--csv FILE]
+    python3 tools/dev/swd.py gdb [--elf ELF] [--script FILE]... [--ex CMD]... [--seconds S]
+    python3 tools/dev/swd.py st-reset [--elf ELF]
+    python3 tools/dev/swd.py hello ELF [--timeout S]
     python3 tools/dev/swd.py select short|long|release [--hold-ms MS] [--force]
     python3 tools/dev/swd.py key KEY... [--press | --release] [--elf ELF]
     python3 tools/dev/swd.py app NAME [WORD ...] [--elf ELF]
@@ -124,6 +127,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -142,6 +146,15 @@ SELECT_SHORT_MS = 300
 WATCHDOG_REASON = 0x40058008
 WATCHDOG_SCRATCH0 = 0x4005800C
 GDB_PORT = 3333
+# TIMER's DBGPAUSE (RP2040): 0 keeps the timer running while a core is held in
+# debug, so the firmware's waits do not stretch across a GDB session.
+TIMER_DBGPAUSE = 0x4005402C
+GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gdb")
+# No GDB memory map from OpenOCD (building one probes the flash with a routine
+# in the work area); GDB gets the flash as a read-only region of its own
+# instead, so breakpoints there are hardware ones.
+GDB_FLASH_REGION = ["-ex", "set mem inaccessible-by-default off",
+                    "-ex", "mem 0x10000000 0x11000000 ro"]
 # The counters `counters` reads without halting and `postmortem` prints, with
 # their labels: plain globals and a few static variables with unique names.
 COUNTERS = (("stSessionHellos", "ST hellos"),
@@ -1104,6 +1117,105 @@ def include_defines() -> dict[str, int]:
     return header_defines(*sorted(glob.glob(os.path.join(INCLUDE_DIR, "*.h"))))
 
 
+def cmd_st_reset(args: argparse.Namespace) -> int:
+    """Ask the ST for a cold reset: CART_CMD_RESET in the command sentinel of
+    the image the RP runs now (userfw acts on it within a frame, waits a
+    couple of seconds, then resets; from GEM it does nothing). flash.sh
+    --reset-st sends it just before it flashes, so the ST boots the new
+    image."""
+    elf = matching_elf(args.elf)
+    defs = include_defines()
+    sentinel = cartridge_window(elf) + defs["CART_CMD_SENTINEL_OFFSET"]
+    value = defs["CART_CMD_RESET"]
+    value = ((value & 0xFFFF) << 16) | (value >> 16)  # cart_asM68kLong
+    openocd(f"targets {CORES[0]}", f"mww 0x{sentinel:08x} 0x{value:08x}")
+    print(f"ST reset requested (sentinel 0x{sentinel:08x})")
+    return 0
+
+
+def cmd_hello(args: argparse.Namespace) -> int:
+    """Wait until the ST has said hello to this ELF's image: after a flash,
+    proof that the ST booted it (0 hellos: it booted before the image was
+    there, and needs a reset by hand)."""
+    hellos = elf_symbols(args.elf, "stSessionHellos").get("stSessionHellos")
+    if not hellos:
+        raise SwdError(f"{args.elf} has no stSessionHellos")
+    started = time.time()
+    while time.time() - started < args.timeout:
+        if read_words([hellos[0]])[0]:
+            print(f"the ST booted the new image ({time.time() - started:.0f} s)")
+            return 0
+        time.sleep(1.0)
+    print(f"no hello from the ST within {args.timeout:.0f} s: reset the ST by hand")
+    return 1
+
+
+def cmd_gdb(args: argparse.Namespace) -> int:
+    """GDB on the running RP, through an OpenOCD GDB server as postmortem's.
+
+    Loads tools/dev/gdb/console.gdb (this firmware's commands) and each
+    --script. With --ex, runs those commands in batch and leaves the RP
+    running. With --seconds, the scripts set their breakpoints and the RP runs
+    for that long, printing what each breakpoint's commands print; then GDB
+    interrupts, resumes both cores and detaches. With neither, an interactive
+    session. The timer keeps running while GDB holds the cores, so the
+    firmware's waits do not stretch. Only one program can hold the probe: no
+    other swd.py command works while a session is open. From
+    vcs-rom-emulator's swd.py gdb (itself from md-rom-emulator's)."""
+    elf = matching_elf(args.elf)
+    gdb = gdb_command()
+    server = openocd_command() + [
+        "-c", f"gdb_port {GDB_PORT}", "-c", "tcl_port disabled",
+        "-c", "telnet_port disabled", "-c", "gdb_memory_map disable"]
+    proc = subprocess.Popen(server, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        ready = False
+        while time.monotonic() < deadline:
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if f"port {GDB_PORT}" in line:
+                ready = True
+                break
+        if not ready:
+            raise SwdError("OpenOCD did not start its GDB server")
+        # Drain OpenOCD's output so it never blocks on a full pipe.
+        threading.Thread(target=proc.stdout.read, daemon=True).start()
+        argv = [gdb, "-nx", "-q", elf,
+                "-ex", "set pagination off", "-ex", "set confirm off",
+                *GDB_FLASH_REGION,
+                "-ex", f"target extended-remote localhost:{GDB_PORT}",
+                "-ex", f"monitor mww 0x{TIMER_DBGPAUSE:08x} 0",
+                "-x", os.path.join(GDB_DIR, "console.gdb")]
+        for script in args.script:
+            argv += ["-x", script]
+        if args.ex:
+            argv[1:1] = ["-batch"]
+            for c in args.ex:
+                argv += ["-ex", c]
+            argv += ["-ex", "monitor resume", "-ex", "detach"]
+            subprocess.call(argv, timeout=120)
+        elif args.seconds is None:
+            subprocess.call(argv)
+        else:
+            gdb_proc = subprocess.Popen(argv + ["-ex", "continue"],
+                                        stdin=subprocess.PIPE, text=True)
+            time.sleep(args.seconds)
+            gdb_proc.send_signal(signal.SIGINT)
+            time.sleep(1)
+            gdb_proc.communicate("monitor resume\ndetach\nquit\n", timeout=30)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    # As after postmortem: clear the debug enable GDB leaves on both cores.
+    return cmd_resume(args)
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     defs = include_defines()
     gpio = defs["SELECT_GPIO"]
@@ -1411,6 +1523,29 @@ def build_parser() -> argparse.ArgumentParser:
                     help="sample again every SECONDS until Ctrl-C")
     hp.add_argument("--csv", help="also append each sample to this CSV file")
     hp.set_defaults(func=cmd_heap)
+
+    sr = sub.add_parser("st-reset", help="ask the ST for a cold reset (the running image's sentinel)")
+    sr.add_argument("--elf")
+    sr.set_defaults(func=cmd_st_reset)
+
+    he = sub.add_parser("hello", help="wait until the ST says hello to this image")
+    he.add_argument("elf")
+    he.add_argument("--timeout", type=float, default=30.0)
+    he.set_defaults(func=cmd_hello)
+
+    gd = sub.add_parser("gdb", help="GDB on the running RP, with this "
+                        "firmware's commands (tools/dev/gdb); --ex for batch "
+                        "commands, --seconds for a timed run of breakpoint "
+                        "scripts")
+    gd.add_argument("--script", action="append", default=[],
+                    help="a GDB script to load (repeatable)")
+    gd.add_argument("--ex", action="append", default=[],
+                    help="a GDB command to run in batch (repeatable)")
+    gd.add_argument("--seconds", type=float,
+                    help="run the scripts' breakpoints for this long, then "
+                    "resume and detach")
+    gd.add_argument("--elf")
+    gd.set_defaults(func=cmd_gdb)
 
     se = sub.add_parser("select", help="press the SELECT button")
     se.add_argument("press", choices=("short", "long", "release"))
