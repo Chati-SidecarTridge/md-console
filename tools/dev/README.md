@@ -79,6 +79,7 @@ tools/dev/flash.sh debug                  # build, flash, check over SWD
 tools/dev/flash.sh release --probe        # flash through the Debug Probe without trying picotool
 tools/dev/flash.sh debug --build-only     # build only
 tools/dev/flash.sh debug --src /tmp/src   # build another copy of rp/src (an example applied, a patch)
+tools/dev/flash.sh debug --reset-st       # ask the ST to reset, flash, wait for the ST's hello
 ```
 
 Builds out of tree in `tools/dev/builds/<type>`, incrementally, with the settings of the
@@ -100,6 +101,13 @@ the RP (it needs the RP's USB). Then `flash.sh` checks the result over SWD with 
 booted the ELF, its flash matches the ELF byte for byte, and it carries the new build ID. On
 failure it exits with 1 and prints the console since the last boot.
 
+`--reset-st` (through the Debug Probe) takes the hands off the ST: before flashing it asks the ST
+for a cold reset through the running image's command sentinel (`swd.py st-reset`; `userfw` waits a
+couple of seconds, then resets), and after the checks it waits for the ST's hello to the new image
+(`swd.py hello`). It works while the ST runs the app; from GEM the ST ignores the sentinel, so
+reset it by hand. Without `--reset-st` the ST keeps running across the flash, whose stopped bus it
+does not survive cleanly.
+
 ## Debug probe: `swd.py`
 
 The tools talk to the RP only through picotool, the Debug Probe and the console UART, never through
@@ -120,6 +128,10 @@ python3 tools/dev/swd.py app demo 3                              # a demo dispat
 python3 tools/dev/swd.py select short                            # press SELECT: the RP restarts
 python3 tools/dev/swd.py crash                                   # why did it last reboot?
 python3 tools/dev/swd.py postmortem                              # halt, backtraces, resume
+python3 tools/dev/swd.py gdb --ex console-frames                 # GDB in batch, the app's commands
+python3 tools/dev/swd.py gdb --script bp.gdb --seconds 10        # breakpoint scripts for 10 s
+python3 tools/dev/swd.py st-reset                                # ask the ST for a cold reset
+python3 tools/dev/swd.py hello tools/dev/builds/debug/rp.elf     # wait for the ST's hello
 python3 tools/dev/swd.py read 0x20030000 64 window.bin           # dump memory
 python3 tools/dev/swd.py program tools/dev/builds/debug/rp.elf   # flash through the probe
 python3 tools/dev/swd.py reset                                   # reset the whole chip, watchdog-style
@@ -248,3 +260,65 @@ to `logs/` and exits 0 only when every check passes.
   as a floor: core 1's jobs and the demos' function pointers are called indirectly).
 
 `logs/` and `builds/` are generated here and are gitignored.
+
+## GDB: `swd.py gdb`
+
+GDB on the running RP through an OpenOCD GDB server, with md-console's own commands from
+`tools/dev/gdb/console.gdb` (`console-frames`, `console-input`, `console-audio`,
+`console-session`; plain GDB command language, no Python needed). `--ex CMD` runs commands in
+batch and leaves the RP running; `--script FILE` loads breakpoint scripts and `--seconds S` runs
+them for that long, then resumes both cores and detaches; with neither, an interactive session.
+The RP's timer keeps running while GDB holds the cores, so the firmware's waits do not stretch.
+Only one program can hold the probe: no other `swd.py` command works while a session is open.
+
+## Scripted runs in Hatari: `hatari_run.py`
+
+```bash
+tools/dev/mdfw.sh build                                                   # build/md-console.mdfw
+python3 tools/dev/hatari_run.py --expect tools/dev/scripts/menu-demo-esc.exp --name menu
+python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-demo-esc.exp
+python3 tools/dev/hatari_run.py --record --expect tools/dev/scripts/menu-demo-esc.exp  # run.avi, with sound
+```
+
+md-console's firmware in EmuMD's Hatari (`emu/README.md`), headless, one folder per run under
+`tools/dev/logs/runs/<date>-<machine>[-name]/`: the command, everything Hatari and the firmware
+printed (`hatari.out`), the screenshots, the emulated card, and `result.txt` (PASS or FAIL, the
+steps reached). The steps of an expectations file (`tools/dev/scripts/*.exp`) are listed at the
+top of the script: `expect` a firmware log line, `key`, `hold`, `fire`, `mouse`, `click`, `shot`,
+`record` the sound, `video` (with `--record`: `run.avi` from here, picture and sound), `reset`,
+`debug` for Hatari's debugger. `key` presses and releases in one
+event: in fast-forward a host-timed hold is seconds of the ST's time, and ESC to GEM needs the
+release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04), `megaste`
+(TOS 2.06); the paths default to the repository's and the environment overrides them (`HATARI`,
+`TOS_STE`, `TOS_ST`, `TOS_MSTE`, `RUNS`).
+
+## The content server: `content_server.py`
+
+```bash
+python3 tools/make_sample.py                                  # build/sample (gitignored)
+python3 tools/dev/content_server.py --port 8080               # serves build/sample
+python3 tools/dev/content_server.py --latency-ms 250 --kbps 150 --https-port 8443
+curl 'http://localhost:8080/_knobs?latency=600&kbps=40&drop=0.1'   # change the knobs while it runs
+```
+
+md-console's content as a catalogue's host would serve it, from this computer, so the device and
+EmuMD can fetch it before anything is hosted: latency, KB/s, a slow first byte and dropped
+connections for every request (`/_knobs` changes them while it runs), and failures for one file by
+a prefix on its path (`/_404/`, `/_500/`, `/_html200/`, `/_truncated/`, `/_stall/`, `/_drop/`,
+`/_slow/`). HTTPS uses a self-signed certificate made on first run
+(`tools/dev/builds/content-server-cert/`). Every request is logged with its time, path, status,
+bytes and milliseconds to `tools/dev/logs/content_server.log`, so a prefetch order can be read back.
+
+## Where these tools come from
+
+| File | Taken from | Commit |
+| --- | --- | --- |
+| `console.py`, `measure_builds.sh`, `stackdepth.py`, `tools_harness.py` | md-framebuffer-template | `aafed93`, `0af40ae` |
+| `swd.py` | md-framebuffer-template, plus `st-reset` and `hello` from md-chorensa and `gdb` from vcs-rom-emulator (itself from md-rom-emulator), with the RP2040's timer | `0af40ae`, `c2c7ddf`, `12eb4fb` |
+| `flash.sh` | md-framebuffer-template, plus `--reset-st` from md-chorensa | `0af40ae`, `af73cbb` |
+| `gdb/console.gdb` | written here, after vcs-rom-emulator's `gdb/vcsrom.gdb` | |
+| `content_server.py` | written here, after md-rom-emulator's `testserver.py` (itself from md-browser's) | |
+| `hatari_run.py` | md-chorensa's `tools/re/hatari_run.py`, with this repository's paths in place of its config file, borders off | `0694d25` |
+| `mdfw.sh`, `build_hatari_fork.sh`, `hatari_fork.cmake` | md-drives-emulator (`mdfw.sh` without its card-logic step) | `cbb0389` |
+
+A fix that applies to the source goes back to it.

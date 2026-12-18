@@ -41,6 +41,15 @@ python3 tools/dev/swd.py fb screen.png             # what the ST shows, as a PNG
 python3 tools/dev/tools_harness.py --build --flash --reset
 ```
 
+Without the hardware, the firmware runs in EmuMD's Hatari (see `emu/README.md`), headless and scripted, and the sample content is made and served from this computer:
+```bash
+tools/dev/build_hatari_fork.sh                     # once: EmuMD's Hatari
+tools/dev/mdfw.sh build                            # build/md-console.mdfw
+python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-demo-esc.exp
+python3 tools/make_sample.py                       # build/sample (gitignored)
+python3 tools/dev/content_server.py --latency-ms 250 --kbps 150
+```
+
 ## 3. Build Notes & Gotchas
 - `CHARACTER_GAP_MS` constant lives in `rp/src/include/blink.h`. Keep it defined (700 ms) or the RP build fails.
 - Expect harmless VASM warnings (`target data type overflow`, `trailing garbage after option -D`).
