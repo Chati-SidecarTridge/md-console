@@ -1,0 +1,33 @@
+# md-console's menu: the controls. Arrows step the cursor once a tap, space
+# and the stick's fire act once a press, a held direction repeats faster and
+# faster, ESC leaves to GEM.
+expect hello ST hello #1: machine
+# with --record, run.avi starts here (a plain ST's recording from power-on stays blank)
+video
+expect session menu: new ST session
+sleep 1
+shot menu
+key right
+expect right1 menu: RIGHT at 1,0
+key right
+expect right2 menu: RIGHT at 2,0
+key down
+expect down menu: DOWN at 2,1
+key left
+expect left menu: LEFT at 1,1
+key up
+expect up menu: UP at 1,0
+# at the top edge: the cursor stays
+key up
+expect edge menu: UP at 1,0
+key space
+expect fire-key menu: FIRE at 1,0
+fire
+expect fire-stick menu: FIRE at 1,0
+# long enough for a second of the ST's time on every machine (a plain ST emulates slower)
+hold right 8
+expect held menu: RIGHT \(fast\) at 7,0
+shot held
+key esc
+sleep 10
+shot gem

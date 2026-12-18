@@ -275,9 +275,9 @@ Only one program can hold the probe: no other `swd.py` command works while a ses
 
 ```bash
 tools/dev/mdfw.sh build                                                   # build/md-console.mdfw
-python3 tools/dev/hatari_run.py --expect tools/dev/scripts/menu-demo-esc.exp --name menu
-python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-demo-esc.exp
-python3 tools/dev/hatari_run.py --record --expect tools/dev/scripts/menu-demo-esc.exp  # run.avi, with sound
+python3 tools/dev/hatari_run.py --expect tools/dev/scripts/menu-controls.exp --name menu
+python3 tools/dev/hatari_run.py --machine st --expect tools/dev/scripts/menu-controls.exp
+python3 tools/dev/hatari_run.py --record --expect tools/dev/scripts/menu-controls.exp  # run.avi, with sound
 ```
 
 md-console's firmware in EmuMD's Hatari (`emu/README.md`), headless, one folder per run under

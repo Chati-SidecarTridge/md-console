@@ -44,7 +44,6 @@ cartridge image from `rp/src/include/target_firmware.h`.
   host tests (`tests/host/`).
 - `template_extra.c`: `commemul_latest()` and `commemul_getOverruns()` on EmuMD's ROM3 ring, and
   `select_poll()` (SELECT is never pressed here).
-- `interp.c`, `shim/hardware/interp.h`: the interpolator the rotozoom uses.
 
 Pointer truncation fails the build: addresses are 64 bits here, so what derives from the cartridge
 window or flash is kept in `uintptr_t`. In the firmware, `EMUMD` selects the host's way where the
