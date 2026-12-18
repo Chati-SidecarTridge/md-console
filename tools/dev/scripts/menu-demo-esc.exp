@@ -1,0 +1,20 @@
+# The template's menu: boot to it, start the first demo, ESC back to the menu,
+# ESC again to GEM.
+expect hello ST hello #1: machine
+# with --record, run.avi starts here (a plain ST's recording from power-on stays blank)
+video
+expect menu dispatcher: new ST session -> menu
+sleep 2
+shot menu
+key return
+expect demo dispatcher: starting demo
+sleep 2
+shot demo
+key esc
+expect back dispatcher: ESC from demo .* -> back to menu
+sleep 1
+shot menu-again
+key esc
+expect gem dispatcher: ESC from menu -> exit to GEM
+sleep 10
+shot gem
