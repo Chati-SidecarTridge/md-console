@@ -296,7 +296,8 @@ release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04),
 emulation's, so in fast-forward a `sleep` of the script is many seconds of the firmware's time:
 a script that photographs something timed (`preview.exp`, the disks arriving) needs it.
 md-console's scripts, all with `--sd build/sample`: `menu-controls.exp`, `hero-row.exp`,
-`browse-letters.exp`, `preview.exp` (`--realtime`), and `missing-letter.exp` with a copy of the
+`browse-letters.exp`, `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
+walk through B and T and their previews, to watch), and `missing-letter.exp` with a copy of the
 sample without `console/INDEX/Q.IDX`.
 
 ## A picture on screen as its file says: `check_picture.py`
