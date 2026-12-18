@@ -2,11 +2,14 @@
  * File: console_layout.h
  * Description: Where things go on md-console's browsing screen: the row's
  *              scroll and the tiles it shows, the easing of a scroll, the
- *              position bar's marker and the letter rail's places. Plain C,
+ *              position bar's marker, the letter rail's places and a
+ *              palette fade's steps. Plain C,
  *              no SDK: tests/host/test_console_layout.c.
  */
 #ifndef CONSOLE_LAYOUT_H
 #define CONSOLE_LAYOUT_H
+
+#include <stdint.h>
 
 #define CONSOLE_ROW_X 8      /* the first tile's left edge */
 #define CONSOLE_TILE_PITCH 72 /* a 64-pixel tile and 8 between */
@@ -35,5 +38,13 @@ void console_bar_marker(int focus, int count, int bar_w, int *x, int *w);
  * wide, the rail centred. */
 char console_rail_letter(int i);
 int console_rail_x(int i, int screen_w);
+
+/* A palette fade's steps (ST words 0RGB, 3 bits a channel; white, entry
+ * 15, never fades). Out: every channel down 3. In: every channel up 3,
+ * never past the target's, which it ends on exactly (an STE's fourth bit
+ * included). Three steps each way. */
+#define CONSOLE_FADE_STEPS 3
+void console_fade_out(uint16_t pal[16]);
+void console_fade_in(uint16_t pal[16], const uint16_t target[16]);
 
 #endif /* CONSOLE_LAYOUT_H */

@@ -68,10 +68,27 @@ static void rail(void) {
   CHECK_EQ(console_rail_x(1, 320) - console_rail_x(0, 320), CONSOLE_RAIL_PITCH);
 }
 
+static void fade(void) {
+  uint16_t target[16], pal[16];
+  for (int k = 0; k < 16; k++) target[k] = (uint16_t)(k * 0x111 & 0x777);
+  target[3] = 0xF8A; /* an STE word: fourth bits set */
+  target[15] = 0x777;
+  for (int k = 0; k < 16; k++) pal[k] = target[k];
+  for (int i = 0; i < CONSOLE_FADE_STEPS; i++) console_fade_out(pal);
+  for (int k = 0; k < 15; k++) CHECK_EQ(pal[k], 0);
+  CHECK_EQ(pal[15], 0x777); /* white never fades */
+  console_fade_in(pal, target);
+  CHECK_EQ(pal[7], 0x333);
+  CHECK_EQ(pal[2], 0x222); /* never past the target */
+  for (int i = 1; i < CONSOLE_FADE_STEPS; i++) console_fade_in(pal, target);
+  for (int k = 0; k < 16; k++) CHECK_EQ(pal[k], target[k]);
+}
+
 int main(void) {
   row();
   ease();
   bar();
   rail();
+  fade();
   TEST_END();
 }

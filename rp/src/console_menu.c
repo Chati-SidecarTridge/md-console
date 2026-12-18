@@ -42,6 +42,11 @@
 #define ROW_SLIDE 52 /* a new letter's row slides in from this far */
 #define TITLE_2X_CHARS 19 /* 2x fits 19 characters across the screen */
 #define HERO_DWELL_MS 120 /* the hero follows a focus that stays this long */
+/* A picture change fades the palette out and in (1), or cuts (0). */
+#ifndef CONSOLE_MENU_FADE
+#define CONSOLE_MENU_FADE 1
+#endif
+#define NO_GAME 0xFFFFFFFFu
 
 #define MAX_LETTER_GAMES 320 /* S, the largest letter, holds 295 */
 #define TILE_CACHE 6         /* the tiles on screen, one more while scrolling */
@@ -82,7 +87,11 @@ static union {
 #define s_hero s_mem.browse.hero
 #define s_tiles s_mem.browse.tiles
 static bool s_hero_picture;
-static uint16_t s_palette[16];
+static uint16_t s_palette[16]; /* the picture's: what a fade arrives at */
+static uint16_t s_pal_now[16]; /* the frame being drawn's */
+static uint16_t s_pal_sent[16]; /* the last frame published's, sent after it */
+static int s_fade;             /* frames left: >0 fading out, <0 fading in */
+static uint32_t s_hero_for = NO_GAME; /* the game the hero was loaded for */
 static uint8_t s_ground = 0, s_quiet = 7;
 
 static uint32_t s_tick;
@@ -94,7 +103,7 @@ typedef enum { MODE_BROWSE, MODE_PREVIEW } menu_mode_t;
 static menu_mode_t s_mode = MODE_BROWSE;
 #define SHOTS_MAX 3
 static const char *s_shot_kind[SHOTS_MAX];
-static int s_shots, s_shot;
+static int s_shots, s_shot; /* the shots, the one on screen */
 static bool s_shot_loaded;
 static uint32_t s_disks_from; /* when the stand-in's "download" began */
 static bool s_disks_logged;
@@ -123,14 +132,34 @@ static void enter_letter(int li) {
   DPRINTF("menu: letter %c, %d games\n", letter(), s_count);
 }
 
+/* The picture's palette, what the screen shows once a fade ends. */
 static void set_palette(const uint16_t *p) {
   memcpy(s_palette, p, sizeof s_palette);
   s_palette[15] = 0x777;
-  palette_set(s_palette);
   console_palette_roles(s_palette, &s_ground, &s_quiet);
 }
 
+/* The picture's palette from this frame on. */
+static void cut_palette(void) {
+  s_fade = 0;
+  memcpy(s_pal_now, s_palette, sizeof s_pal_now);
+}
+
+/* Publish the frame, then its palette with it. The ST sets the palette
+ * from the cartridge every VBL but shows a published frame only after it
+ * has copied it: a palette written with its frame reaches the screen a VBL
+ * or two before the pixels (a fade's colours over the last picture). So a
+ * frame's palette goes out once the next publish returns: fb_publish()
+ * waits for the ST to have copied the frame before it, which it shows from
+ * the next VBL, the one that applies the palette. */
+static void publish(void) {
+  fb_publish();
+  palette_set(s_pal_sent);
+  memcpy(s_pal_sent, s_pal_now, sizeof s_pal_sent);
+}
+
 static void show_game(int k) {
+  s_hero_for = k >= 0 && k < s_count ? s_ids[k] : NO_GAME;
   if (k < 0 || k >= s_count) {
     if (s_has_shown) {
       s_has_shown = false;
@@ -184,13 +213,16 @@ void console_menu_init(void) {
   /* Start at A when it is there, else at the first letter that is. */
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   show_game(s_focus);
+  cut_palette();
+  memcpy(s_pal_sent, s_pal_now, sizeof s_pal_sent);
+  palette_set(s_pal_now);
   DPRINTF("menu: ready\n");
 }
 
 void console_menu_restart(void) {
   console_input_init(&s_input);
   ikbd_set_input_mode(IKBD_INPUT_JOYSTICKS);
-  palette_set(s_palette);
+  palette_set(s_pal_sent);
   DPRINTF("menu: new ST session\n");
 }
 
@@ -199,20 +231,84 @@ static void leave_preview(void);
 static void show_shot(int k);
 static bool disks_here(uint32_t now);
 
+/* ---- Picture changes: fade out, swap the picture and its palette, fade in
+ * (or cut). The swap waits for the screen to be dark. ---- */
+
+typedef enum { SWAP_NONE, SWAP_HERO, SWAP_SHOT, SWAP_BROWSE } swap_t;
+static swap_t s_swap;
+static int s_swap_shot;
+
+static void do_swap(void) {
+  swap_t what = s_swap;
+  s_swap = SWAP_NONE;
+  switch (what) {
+    case SWAP_HERO:
+      show_game(s_focus); /* the focus now: the eye may have moved on */
+      break;
+    case SWAP_SHOT:
+      show_shot(s_swap_shot);
+      break;
+    case SWAP_BROWSE:
+      leave_preview();
+      break;
+    default:
+      break;
+  }
+}
+
+static void change_picture(swap_t what, int shot) {
+  s_swap = what;
+  s_swap_shot = shot;
+  if (!CONSOLE_MENU_FADE) {
+    do_swap();
+    cut_palette();
+  } else if (s_fade <= 0) {
+    s_fade = CONSOLE_FADE_STEPS; /* out from wherever a fade in has got to */
+  }
+}
+
+/* One frame of a fade; the swap on the frame the screen is dark. */
+static void fade_frame(void) {
+  if (s_fade > 0) {
+    console_fade_out(s_pal_now);
+    if (--s_fade == 0) {
+      do_swap();
+      for (int k = 0; k < 15; k++) s_pal_now[k] = 0;
+      s_fade = -CONSOLE_FADE_STEPS;
+    }
+  } else if (s_fade < 0) {
+    console_fade_in(s_pal_now, s_palette);
+    s_fade++;
+  }
+}
+
 static void act(const console_action_t *a, uint32_t now) {
   if (s_mode == MODE_PREVIEW) {
+    int shot = s_shot;
+    if (s_swap == SWAP_BROWSE) return; /* on its way back */
     switch (a->button) {
       case CONSOLE_LEFT:
-      case CONSOLE_RIGHT:
+      case CONSOLE_RIGHT: {
+        /* from the shot on its way, if one is */
+        int from = s_swap == SWAP_SHOT ? s_swap_shot : s_shot;
         if (s_shots > 1) {
-          show_shot((s_shot + (a->button == CONSOLE_RIGHT ? 1 : s_shots - 1)) %
-                    s_shots);
+          shot = (from + (a->button == CONSOLE_RIGHT ? 1 : s_shots - 1)) %
+                 s_shots;
+          change_picture(SWAP_SHOT, shot);
         }
         break;
+      }
       case CONSOLE_UP:
         DPRINTF("menu: UP in the preview, back at %c %d\n", letter(),
                 s_focus + 1);
-        leave_preview();
+        /* The title screen's palette is the hero's: no fade for it. */
+        if (s_swap == SWAP_NONE && s_shot == 0 && s_shots &&
+            strcmp(s_shot_kind[0], "PIC") == 0) {
+          leave_preview();
+          cut_palette();
+        } else {
+          change_picture(SWAP_BROWSE, 0);
+        }
         return;
       case CONSOLE_FIRE:
         DPRINTF("menu: %s %s\n", disks_here(now) ? "PLAY" : "FIRE not ready,",
@@ -222,7 +318,7 @@ static void act(const console_action_t *a, uint32_t now) {
         break;
     }
     DPRINTF("menu: %s in the preview, shot %d of %d\n", k_names[a->button],
-            s_shot + 1, s_shots);
+            shot + 1, s_shots);
     return;
   }
   int focus = s_focus, li = s_li;
@@ -247,7 +343,8 @@ static void act(const console_action_t *a, uint32_t now) {
       s_fires++;
       /* Fire opens the preview of the game in the hero (the focus, once its
        * picture is there). */
-      if (s_count && s_has_shown && s_shown.id == s_ids[s_focus]) {
+      if (s_count && s_swap == SWAP_NONE && s_has_shown &&
+          s_shown.id == s_ids[s_focus]) {
         enter_preview(now);
         DPRINTF("menu: FIRE at %c %d, preview of %s\n", letter(), s_focus + 1,
                 s_shown.title);
@@ -391,11 +488,15 @@ static void enter_preview(uint32_t now) {
   if (s_shown.flags & CONSOLE_HAS_MENU) s_shot_kind[s_shots++] = "MNU";
   s_disks_from = now;
   s_disks_logged = false;
+  /* the same picture as the hero, whole: no fade */
+  s_swap = SWAP_NONE;
+  s_shot = 0;
   if (s_shots) {
     show_shot(0);
   } else {
     s_shot_loaded = false;
   }
+  cut_palette();
 }
 
 static void leave_preview(void) {
@@ -525,22 +626,25 @@ static void draw(void) {
 void console_menu_frame(void) {
   uint32_t now = now_ms();
   read_controls(now);
+  fade_frame();
   if (s_mode == MODE_PREVIEW) {
     if (!s_disks_logged && disks_here(now)) {
       s_disks_logged = true;
       DPRINTF("menu: disks of %s here\n", s_shown.title);
     }
     draw_preview(now);
-    fb_publish();
+    publish();
     return;
   }
   s_scroll = console_ease(s_scroll, console_row_scroll(s_focus));
   s_slide = console_ease(s_slide, 0);
   /* The hero follows a focus that has stayed, and never while a direction
    * is held: browsing fast loads no pictures. */
-  if (!console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
-    show_game(s_focus);
+  uint32_t want = s_focus < s_count ? s_ids[s_focus] : NO_GAME;
+  if (s_swap == SWAP_NONE && want != s_hero_for &&
+      !console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
+    change_picture(SWAP_HERO, 0);
   }
   draw();
-  fb_publish();
+  publish();
 }

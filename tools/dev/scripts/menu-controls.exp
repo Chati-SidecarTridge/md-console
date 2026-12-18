@@ -23,6 +23,8 @@ key up
 expect up menu: UP at 0 1
 key down
 expect down menu: DOWN at A 1
+# fire acts on the game in the hero: give it time to arrive (its fade)
+sleep 1
 # space opens the preview, the stick's fire acts in it, up goes back
 key space
 expect fire-key menu: FIRE at A 1, preview of

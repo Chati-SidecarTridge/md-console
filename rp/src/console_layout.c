@@ -49,3 +49,30 @@ int console_rail_x(int i, int screen_w) {
   int left = (screen_w - CONSOLE_LETTERS * CONSOLE_RAIL_PITCH) / 2 + 2;
   return left + i * CONSOLE_RAIL_PITCH;
 }
+
+/* One channel of an ST word: its 3-bit value, shifted. */
+static int channel(uint16_t c, int shift) { return (c >> shift) & 7; }
+
+void console_fade_out(uint16_t pal[16]) {
+  for (int k = 0; k < 15; k++) {
+    uint16_t c = 0;
+    for (int shift = 0; shift <= 8; shift += 4) {
+      int v = channel(pal[k], shift) - 3;
+      c |= (uint16_t)((v > 0 ? v : 0) << shift);
+    }
+    pal[k] = c;
+  }
+}
+
+void console_fade_in(uint16_t pal[16], const uint16_t target[16]) {
+  for (int k = 0; k < 15; k++) {
+    uint16_t c = 0;
+    for (int shift = 0; shift <= 8; shift += 4) {
+      int t = channel(target[k], shift), v = channel(pal[k], shift) + 3;
+      /* at the target, its own nibble, the STE's fourth bit with it */
+      c |= (uint16_t)(v >= t ? (target[k] & (0xF << shift)) : v << shift);
+    }
+    pal[k] = c;
+  }
+  pal[15] = target[15];
+}
