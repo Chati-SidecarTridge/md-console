@@ -6,7 +6,7 @@
 # expected after it.
 expect hello ST hello #1: machine
 expect session menu: new ST session
-expect fetched net: fetched /console/INDEX/Q.IDX, [0-9]+ bytes
+expect fetched net: fetched /console/INDEX/Q.NEW, [0-9]+ bytes
 expect arrived menu: the list of Q arrived, 8 games
 sleep 1
 # sixteen letters down from A: Q, now with its games

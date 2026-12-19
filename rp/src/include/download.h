@@ -86,7 +86,8 @@ typedef enum {
   DOWNLOAD_TOOMANYREDIRECTS_ERROR,  // past DOWNLOAD_MAX_REDIRECTS
   DOWNLOAD_TIMEOUT_ERROR,           // nothing received for lwIP's 15 s
   DOWNLOAD_TRANSFER_ERROR,  // DNS, connection, length mismatch or write failure
-  DOWNLOAD_CHUNKED_ERROR    // a chunked body, which would be saved framed
+  DOWNLOAD_CHUNKED_ERROR,   // a chunked body, which would be saved framed
+  DOWNLOAD_CHECK_ERROR      // not the size or CRC-32 download_setExpected() named
 } download_err_t;
 
 // A URL's parts, from Booster's urlparse (port 0: the scheme's default).
@@ -178,6 +179,15 @@ const char *download_getFilepath(void);
  * @param path A null-terminated string containing the new file path.
  */
 void download_setFilepath(const char *path);
+
+/**
+ * @brief The size and CRC-32 the next download must have (the published
+ * layout lists both): download_finish() compares them with what was written,
+ * computed as the body arrived, and deletes the file on a mismatch
+ * (DOWNLOAD_CHECK_ERROR), so download_confirm() never puts it in place.
+ * A size of 0 checks nothing (CATALOG.BIN itself is checked by its magic).
+ */
+void download_setExpected(uint32_t size, uint32_t crc);
 
 /**
  * @brief How long download_poll() may spend writing the body to the card in

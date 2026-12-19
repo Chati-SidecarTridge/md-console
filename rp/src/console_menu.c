@@ -20,6 +20,7 @@
 #include "console_input.h"
 #include "console_layout.h"
 #include "console_net.h"
+#include "console_sync.h"
 #include "console_sound.h"
 #include "constants.h"
 #include "debug.h"
@@ -70,17 +71,13 @@ static console_input_t s_input;
 static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
 static int s_li;                      /* the letter in view */
-/* A missing letter's index, fetched while the network is up: the letter on
- * its way (-1: none), and when each may be tried again after a failure. */
-#define FETCH_RETRY_MS 30000u
-static int s_fetching = -1;
-static uint32_t s_retry_at[CONSOLE_LETTERS];
 #if defined(_DEBUG) && (_DEBUG != 0)
 /* Debug builds: test downloads from the card's NETTEST.TXT, fetched after the
  * missing letters, one line each, "host-path card-path" (tools/dev/README.md:
  * a disk-sized file downloaded while the menu runs). */
 #define DEV_FETCHES 4
 #define DEV_FETCHING CONSOLE_LETTERS /* s_fetching's value for one of them */
+static int s_fetching = -1; /* a NETTEST.TXT download on its way, -1 none */
 static char s_dev_fetch[DEV_FETCHES][2][CONSOLE_PATH_MAX];
 static int s_dev_count, s_dev_next;
 
@@ -229,6 +226,7 @@ static void show_game(int k) {
   } else {
     set_palette(k_grey, &k_grey_roles);
   }
+  console_sync_seen(s_shown.id, false);
   DPRINTF("menu: hero %s (%08lX)%s\n", s_shown.title, (unsigned long)s_shown.id,
           s_hero_picture ? "" : ", no picture");
 }
@@ -566,6 +564,9 @@ static void show_shot(int k) {
 }
 
 static void enter_preview(uint32_t now) {
+  /* Seen, and its disks with it (the set's own recency), written now. */
+  console_sync_seen(s_shown.set_id, false);
+  console_sync_seen(s_shown.id, true);
   s_mode = MODE_PREVIEW;
   /* the picture takes the tiles' memory */
   for (int i = 0; i < TILE_CACHE; i++) s_tiles[i].loaded = false;
@@ -724,55 +725,33 @@ static void draw(void) {
   }
 }
 
-/* The letters whose index is not on the card, fetched one at a time while
- * the network is up, the letter in view first; one that failed waits
- * FETCH_RETRY_MS. A file that arrives but is not an index is deleted. */
+/* The cache kept in step with the host (console_sync.c): a letter whose
+ * index was just replaced is counted again, and shown again when in view.
+ * Debug builds then fetch NETTEST.TXT's test downloads, once the catalogue
+ * is up to date. */
 static void fetch_lists(uint32_t now) {
-  console_fetch_t r = console_net_fetch_result();
-  if (r == CONSOLE_FETCH_BUSY) return;
-  if (s_fetching >= 0 && r != CONSOLE_FETCH_IDLE) {
-    int li = s_fetching;
+  int li = console_sync_poll(now);
+  if (li >= 0) {
+    s_counts[li] = console_index_count(console_rail_letter(li));
+    DPRINTF("menu: the list of %c arrived, %d games\n", console_rail_letter(li), s_counts[li]);
+    if (li == s_li) {
+      memset(s_tiles, 0, sizeof s_tiles); /* a tile may have changed */
+      enter_letter(li);
+    }
+  }
+#if defined(_DEBUG) && (_DEBUG != 0)
+  if (s_fetching == DEV_FETCHING) {
+    console_fetch_t r = console_net_fetch_result();
+    if (r == CONSOLE_FETCH_BUSY) return;
     s_fetching = -1;
-#if defined(_DEBUG) && (_DEBUG != 0)
-    if (li == DEV_FETCHING) return; /* console_net logged it */
-#endif
-    char c = console_rail_letter(li);
-    if (r == CONSOLE_FETCH_DONE) {
-      s_counts[li] = console_index_count(c);
-      if (s_counts[li] < 0) {
-        char path[CONSOLE_PATH_MAX];
-        console_index_path(c, path);
-        f_unlink(path);
-        DPRINTF("menu: the list of %c that arrived is not an index\n", c);
-      } else {
-        DPRINTF("menu: the list of %c arrived, %d games\n", c, s_counts[li]);
-        if (li == s_li) enter_letter(li);
-      }
-    }
-    if (s_counts[li] < 0) s_retry_at[li] = now + FETCH_RETRY_MS;
   }
-  if (s_fetching >= 0 || console_net_state() != CONSOLE_NET_UP) return;
-  int pick = -1;
-  for (int i = -1; i < CONSOLE_LETTERS && pick < 0; i++) {
-    int li = i < 0 ? s_li : i; /* the letter in view first */
-    if (s_counts[li] < 0 && (int32_t)(now - s_retry_at[li]) >= 0) pick = li;
-  }
-#if defined(_DEBUG) && (_DEBUG != 0)
-  if (pick < 0 && s_dev_next < s_dev_count) {
-    if (console_net_fetch(s_dev_fetch[s_dev_next][0],
-                          s_dev_fetch[s_dev_next][1])) {
-      s_fetching = DEV_FETCHING;
-      s_dev_next++;
-    }
-    return;
+  if (!console_sync_busy() && s_dev_next < s_dev_count &&
+      console_net_state() == CONSOLE_NET_UP &&
+      console_net_fetch(s_dev_fetch[s_dev_next][0], s_dev_fetch[s_dev_next][1], 0, 0)) {
+    s_fetching = DEV_FETCHING;
+    s_dev_next++;
   }
 #endif
-  if (pick < 0) return;
-  char c = console_rail_letter(pick);
-  char host_path[32], path[CONSOLE_PATH_MAX];
-  snprintf(host_path, sizeof host_path, "console/INDEX/%c.IDX", c);
-  console_index_path(c, path);
-  if (console_net_fetch(host_path, path)) s_fetching = pick;
 }
 
 void console_menu_frame(void) {

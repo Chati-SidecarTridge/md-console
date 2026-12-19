@@ -10,6 +10,7 @@
 
 #include <strings.h>
 
+#include "crc32.h"
 #include "httphdr.h"
 #include "urlparse.h"
 
@@ -56,6 +57,11 @@ static struct pbuf *pending = NULL;
 static struct altcp_pcb *pendingConn = NULL;
 static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
 static uint32_t writeBudgetUs = 0;  // 0: one piece per download_poll()
+// What the file must be, checked before it is renamed into place (size 0:
+// not checked), and what this hop's file is so far: restarted with the file
+// on a redirect or a retry.
+static uint32_t expectSize = 0, expectCrc = 0;
+static uint32_t fileBytes = 0, fileCrc = 0;
 static download_stats_t stats;
 
 // Generates a temporary file path for downloads.
@@ -106,6 +112,8 @@ static bool writePendingPiece(void) {
   if (took > stats.longestWriteUs) stats.longestWriteUs = took;
   stats.writes++;
   stats.bytes += written;
+  fileBytes += written;
+  fileCrc = crc32_update(fileCrc, writeChunk, written);
   pending = pbuf_free_header(pending, len);
   if (res != FR_OK || written != len) {
     DPRINTF("Error writing to file: %i\n", res);
@@ -332,6 +340,8 @@ static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
 // Start one request: the first, a redirect's target or a retry. The file is
 // opened afresh each time, so it only ever holds the final response.
 static download_err_t issue(const char *url) {
+  fileBytes = 0;  // the file starts again with this request
+  fileCrc = 0;
   download_err_t err = parseUrl(url, &components);
   if (err != DOWNLOAD_OK) {
     DPRINTF("Cannot use the URL: %i\n", err);
@@ -537,9 +547,22 @@ download_err_t download_finish() {
     DPRINTF("Error closing tmp file: %i\n", res);
     return DOWNLOAD_CANNOTCLOSEFILE_ERROR;
   }
+  if (expectSize != 0 && (fileBytes != expectSize || fileCrc != expectCrc)) {
+    DPRINTF("Download is %lu bytes, CRC-32 %08lX: expected %lu, %08lX\n",
+            (unsigned long)fileBytes, (unsigned long)fileCrc,
+            (unsigned long)expectSize, (unsigned long)expectCrc);
+    deleteTmpFile();
+    downloadError = DOWNLOAD_CHECK_ERROR;
+    return DOWNLOAD_CHECK_ERROR;
+  }
   DPRINTF("File downloaded\n");
 
   return DOWNLOAD_OK;
+}
+
+void download_setExpected(uint32_t size, uint32_t crc) {
+  expectSize = size;
+  expectCrc = crc;
 }
 
 download_err_t download_confirm() {

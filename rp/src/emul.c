@@ -27,6 +27,7 @@
 #include "console_content.h"
 #include "console_menu.h"
 #include "console_net.h"
+#include "console_sync.h"
 #include "console_sound.h"
 #include "devhooks.h"
 #include "fb.h"
@@ -153,6 +154,7 @@ void emul_start() {
   // The network before the sound: bringing the Wi-Fi chip up loads its
   // firmware, which blocks for a moment, before the tune's queue starts.
   console_net_init();
+  console_sync_init(); /* the cache's recency file and margin */
   console_sound_init();
   console_menu_init();
 

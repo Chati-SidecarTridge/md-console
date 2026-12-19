@@ -18,6 +18,7 @@
 #include "ff.h"
 #include "gconfig.h"
 #include "network.h"
+#include "console_sync.h"
 #include "pico/stdlib.h"
 
 /* A join gets this long to reach an address, and is started again this many
@@ -159,6 +160,7 @@ static void poll_fetch(void) {
   download_getStats(&st);
   unsigned long ms = st.elapsedUs / 1000u;
   DPRINTF("net: fetched %s, %lu bytes\n", s_dest, size);
+  console_sync_wrote(st.bytes);
   DPRINTF("net: %lu ms, %lu KB/s, %lu writes, %lu ms writing, longest %lu us\n",
           ms, ms ? (unsigned long)(st.bytes / ms) : 0ul,
           (unsigned long)st.writes, (unsigned long)(st.writeUs / 1000u),
@@ -178,15 +180,32 @@ console_net_state_t console_net_state(void) { return s_state; }
 
 const char *console_net_status(void) { return s_status; }
 
-bool console_net_fetch(const char *path, const char *dest) {
+/* The folders above `path`, made when missing (a shard folder the card has
+ * not needed before). */
+static void make_parents(const char *path) {
+  char dir[DOWNLOAD_BUFFLINE_SIZE];
+  snprintf(dir, sizeof dir, "%s", path);
+  for (char *p = dir + 1; *p; p++) {
+    if (*p != '/') continue;
+    *p = '\0';
+    FRESULT r = f_mkdir(dir);
+    if (r != FR_OK && r != FR_EXIST) DPRINTF("net: cannot make %s (%d)\n", dir, r);
+    *p = '/';
+  }
+}
+
+bool console_net_fetch(const char *path, const char *dest, uint32_t size,
+                       uint32_t crc) {
   if (s_state != CONSOLE_NET_UP || s_host[0] == '\0' ||
       s_fetch == CONSOLE_FETCH_BUSY) {
     return false;
   }
   snprintf(s_url, sizeof s_url, "%s/%s", s_host, path);
   snprintf(s_dest, sizeof s_dest, "%s", dest);
+  make_parents(s_dest);
   download_setFilepath(s_url);
   download_setDestination(s_dest);
+  download_setExpected(size, crc);
   download_setWriteBudget(WRITE_BUDGET_US);
   DPRINTF("net: fetching %s\n", s_url);
   if (download_start() != DOWNLOAD_OK) {
