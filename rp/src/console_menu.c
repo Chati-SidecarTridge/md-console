@@ -533,7 +533,8 @@ static void act_launch(const console_action_t *a) {
       mark_played(s_shown.id, game_letter(s_focus));
       console_sync_played(s_shown.set_id);
       console_sync_save_now();
-      console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus)};
+      console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus),
+                                 s_shown.game_disk};
       console_launch_go(&launch);
       break;
     default:

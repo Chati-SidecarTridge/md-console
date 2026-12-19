@@ -18,6 +18,7 @@ typedef struct {
   uint32_t game_id; /* the game's id in its letter's index */
   uint32_t set_id;  /* its disk set, DISK/<xx>/<set>.SET */
   char letter;      /* the letter whose index holds the record */
+  uint8_t game_disk; /* the set's disk the game is on, 1-based (0: the first) */
 } console_launch_t;
 
 /* A disk's playing copy, PLAY/<set>/Dnn.rw under the app's folder: every

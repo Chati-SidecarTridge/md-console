@@ -33,7 +33,8 @@ void console_launch_go(const console_launch_t *launch) {
   watchdog_hw->scratch[0] = LAUNCH_MAGIC;
   watchdog_hw->scratch[1] = launch->game_id;
   watchdog_hw->scratch[2] = launch->set_id;
-  watchdog_hw->scratch[3] = (uint32_t)(uint8_t)launch->letter;
+  watchdog_hw->scratch[3] =
+      (uint32_t)(uint8_t)launch->letter | ((uint32_t)launch->game_disk << 8);
   /* As st_session_return_to_booster(): the ST sees CMD_RESET within a VBL,
    * waits a couple of seconds in its own RAM and cold-resets, by when the
    * RP serves the floppy image. */
@@ -48,7 +49,8 @@ bool console_launch_take(console_launch_t *out) {
   if (watchdog_hw->scratch[0] != LAUNCH_MAGIC) return false;
   out->game_id = watchdog_hw->scratch[1];
   out->set_id = watchdog_hw->scratch[2];
-  out->letter = (char)watchdog_hw->scratch[3];
+  out->letter = (char)(watchdog_hw->scratch[3] & 0xFFu);
+  out->game_disk = (uint8_t)(watchdog_hw->scratch[3] >> 8);
   watchdog_hw->scratch[0] = 0;
   return true;
 }
@@ -187,9 +189,10 @@ void console_launch_prepare_cancel(void) {
   s_copy = NULL;
 }
 
-/* The disk set's disks in drive A's slots, in the set's order (the one the
- * game boots from first): the Drives Emulator's settings, set in RAM and
- * never saved. Every disk plays from its playing copy (PLAY/<set>/Dnn.rw,
+/* The disk set's disks in drive A's slots, from the game's own disk on in the
+ * set's order, wrapping (a game on a set's third disk boots that disk, and
+ * SELECT goes on to the fourth): the Drives Emulator's settings, set in RAM
+ * and never saved. Every disk plays from its playing copy (PLAY/<set>/Dnn.rw,
  * the launch screen made it); without one, from the cache, read-only. */
 static bool launch_disks(const console_launch_t *launch) {
   static const char *const slot[] = {
@@ -204,15 +207,17 @@ static bool launch_disks(const console_launch_t *launch) {
     return false;
   }
   SettingsContext *ctx = aconfig_getContext();
-  for (int i = 0; i < set.disks; i++) {
+  int first = launch->game_disk >= 1 && launch->game_disk <= set.disks ? launch->game_disk - 1 : 0;
+  for (int k = 0; k < set.disks; k++) {
+    int i = (first + k) % set.disks; /* slot k holds the set's disk i */
     char ext[8], path[CONSOLE_PATH_MAX], rw[CONSOLE_PATH_MAX];
     snprintf(ext, sizeof ext, "D%02d", i + 1);
     console_item_path("DISK", launch->set_id, ext, path);
     console_launch_rw_path(launch->set_id, i, rw);
     FILINFO fi;
     const char *use = f_stat(rw, &fi) == FR_OK ? rw : path;
-    settings_put_string(ctx, slot[i], use);
-    DPRINTF("launch: drive A slot %d: %s (%s)\n", i + 1, use,
+    settings_put_string(ctx, slot[k], use);
+    DPRINTF("launch: drive A slot %d: %s (%s)\n", k + 1, use,
             set.disk[i].label);
   }
   return true;
