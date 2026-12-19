@@ -1,6 +1,6 @@
 # md-console's published content layout
 
-**Version 2.** This is the contract between the export, which lives in
+**Version 3.** This is the contract between the export, which lives in
 colections-adaptation-multidevice and publishes the content, and md-console's RP, which reads it.
 Both follow this file; a change to it is a change to both.
 
@@ -32,9 +32,9 @@ CRC-32 is the IEEE polynomial (zlib's `crc32()`, init `0xFFFFFFFF`, final XOR `0
 console/
   CATALOG.BIN            the root: the catalogue's serial, the letters' indexes, the tunes' list
   INDEX/<L>.IDX          one per letter: 0 (numbers and symbols), A..Z
+  TILE/<L>/<nn>.TIL      a page of the letter's tiles: 8 games of its index, in order
   GAME/<xx>/<id>.PIC     a game's title screen
   GAME/<xx>/<id>.PLY     a play screen (when there is one)
-  GAME/<xx>/<id>.TIL     the 64x40 tile and its ghost
   GAME/<xx>/<id>.TXT     the description, pre-wrapped (when there is one)
   MENU/<xx>/<menu>.MNU   a crackers' menu screen, shared by the games on that disk
   DISK/<xx>/<set>.SET    a disk set: its disks, their order, sizes and checksums
@@ -93,7 +93,7 @@ Record, 128 bytes:
 | 100 | 4 | disk set id (`DISK/<xx>/<set>.SET`) |
 | 104 | 4 | CRC-32 of `GAME/<xx>/<id>.PIC`, 0 when none |
 | 108 | 4 | CRC-32 of `GAME/<xx>/<id>.PLY` |
-| 112 | 4 | CRC-32 of `GAME/<xx>/<id>.TIL` |
+| 112 | 4 | CRC-32 of the tile page the game is in (`TILE/<L>/<nn>.TIL`), 0 when the game has no tile |
 | 116 | 4 | CRC-32 of `GAME/<xx>/<id>.TXT` |
 | 120 | 4 | CRC-32 of `MENU/<xx>/<menu>.MNU` |
 | 124 | 4 | CRC-32 of `DISK/<xx>/<set>.SET` (its size is 16 + 32 × the disks in the set) |
@@ -111,14 +111,26 @@ channel, white at index 15), then 320×200 at 4 bits a pixel, the left pixel in 
 0..14 nearest mid-brightness (110 of 255) whose colour is not the ground's, 15 when there is none.
 Brightness is `(299 r + 587 g + 114 b) / 7` in integers, r, g, b 0..7.
 
-## GAME/&lt;xx&gt;/&lt;id&gt;.TIL
+## TILE/&lt;L&gt;/&lt;nn&gt;.TIL
 
-1,616 bytes. A 16-byte header: `"MDCT"`, u16 version 2, u16 64, u16 40, 6 bytes 0. Then 64×40
-palette indices of the title screen's palette at 4 bits a pixel (each 5×5 block's mean colour,
-the nearest entry), then the ghost: 64×40 bits, 8 bytes a row, the left pixel in bit 7, set where
-the RP draws the screen's quiet colour. The ghost is the tile's brightness stretched to its own
-range (0..15, gamma 0.6) through a 4×4 ordered dither: set when `29 g + 30 > 30 bayer[y % 4][x % 4]`,
-`bayer = 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5`.
+A page of a letter's tiles: game `k` of `INDEX/<L>.IDX` (counted from 0) is entry `k % 8` of page
+`nn = k / 8`, written as two decimal digits (`TILE/T/04.TIL` holds T's games 32..39). A row of the
+menu then costs one or two requests, not one per game: measured at 250 ms a request, five tiles one
+file each took 1.8 s to fill a row.
+
+A 16-byte header: `"MDCK"`, u16 version 1, u16 the first game's index (`8 × nn`), u16 the entries
+(1..8: 8 but in the letter's last page), the letter (1 byte), 5 bytes 0. Then per entry, 1,604
+bytes: u32 the game's id (the RP checks it is the game it wants), then 64×40 palette indices of the
+title screen's palette at 4 bits a pixel (each 5×5 block's mean colour, the nearest entry), then
+the ghost: 64×40 bits, 8 bytes a row, the left pixel in bit 7, set where the RP draws the screen's
+quiet colour. The ghost is the tile's brightness stretched to its own range (0..15, gamma 0.6)
+through a 4×4 ordered dither: set when `29 g + 30 > 30 bayer[y % 4][x % 4]`,
+`bayer = 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5`. A game without a title screen has an entry
+of zeros after its id. A full page is 16 + 8 × 1,604 = 12,848 bytes; its size is
+`16 + 1,604 × entries`, where the entries follow from the letter's game count.
+
+Every game of a page lists the page's CRC-32 at record offset 112. Pages are small (about 10 MB for
+the whole catalogue) and every row needs them, so the RP keeps them.
 
 ## GAME/&lt;xx&gt;/&lt;id&gt;.TXT
 
@@ -174,6 +186,11 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
    stay small: 2,152 games × 128 bytes is 275 KB in all.
 4. **The crackers' menu entry and the least RAM** (record offsets 99 and 98) are 0 until the
    collection records them.
+
+## Changed in version 3
+
+- Tiles are published in pages of 8 (`TILE/<L>/<nn>.TIL`) instead of one file per game
+  (`GAME/<xx>/<id>.TIL` is gone), and record offset 112 is the page's CRC-32.
 
 ## Changed in version 2
 
