@@ -12,11 +12,28 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "console_content.h"
+
 typedef struct {
   uint32_t game_id; /* the game's id in its letter's index */
   uint32_t set_id;  /* its disk set, DISK/<xx>/<set>.SET */
   char letter;      /* the letter whose index holds the record */
 } console_launch_t;
+
+/* A disk's playing copy, PLAY/<set>/Dnn.rw under the app's folder: every
+ * disk plays from one (the floppy writes only to images named .rw), made on
+ * the launch screen and kept, saves and all, outside the checked cache. */
+void console_launch_rw_path(uint32_t set_id, int disk, char path[CONSOLE_PATH_MAX]);
+
+/* The launch screen's preparation: the set's disks without a playing copy
+ * copied, a few milliseconds a call, each under a temporary name renamed
+ * when whole. Start: false when there is no memory for it. Step: true once
+ * every copy is there; the bytes copied of those to copy; a failure (the
+ * card full, say) stops it, with a reason. Cancel frees it. */
+bool console_launch_prepare(uint32_t set_id, const console_set_t *set);
+bool console_launch_prepare_step(uint32_t budget_us, uint64_t *done, uint64_t *total,
+                                 const char **failed);
+void console_launch_prepare_cancel(void);
 
 /* Records the launch, asks the ST for a cold reset and restarts the RP.
  * Does not return. */

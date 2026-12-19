@@ -155,7 +155,8 @@ static uint32_t s_tick;
 /* The preview of the focused game: its shots (title, play, crackers' menu),
  * the one shown, and the disks' state (a stand-in until downloads exist: the
  * disks "arrive" over two seconds each, so the action bar's states show). */
-typedef enum { MODE_BROWSE, MODE_PREVIEW } menu_mode_t;
+/* MODE_LAUNCH: the launch screen, over the preview's picture. */
+typedef enum { MODE_BROWSE, MODE_PREVIEW, MODE_LAUNCH } menu_mode_t;
 static menu_mode_t s_mode = MODE_BROWSE;
 #define SHOTS_MAX 3
 static const char *s_shot_kind[SHOTS_MAX];
@@ -461,7 +462,59 @@ static void fade_frame(void) {
   }
 }
 
+/* ---- The launch screen: the crackers' menu steps while each disk is
+ * copied to its playing copy (console_launch_prepare), the music faded;
+ * then Fire starts the game, up goes back to the preview. ---- */
+
+static bool s_launch_ready;   /* every playing copy is there */
+static bool s_music_before;   /* the music's state to give back */
+
+static void enter_launch(void) {
+  if (!s_set_loaded || !console_launch_prepare(s_shown.set_id, &s_set)) {
+    DPRINTF("menu: no memory to prepare the disks\n");
+    console_sound_effect(CONSOLE_SND_DENIED, 0);
+    return;
+  }
+  DPRINTF("menu: launch screen for %s\n", s_shown.title);
+  s_mode = MODE_LAUNCH;
+  s_launch_ready = false;
+  s_music_before = console_sound_music_on();
+  console_sound_music(false);
+}
+
+static void leave_launch(void) {
+  console_launch_prepare_cancel();
+  s_mode = MODE_PREVIEW;
+  console_sound_music(s_music_before);
+}
+
+static void act_launch(const console_action_t *a) {
+  switch (a->button) {
+    case CONSOLE_UP:
+      DPRINTF("menu: UP on the launch screen, back to the preview\n");
+      console_sound_effect(CONSOLE_SND_BACK, 0);
+      leave_launch();
+      break;
+    case CONSOLE_FIRE:
+      if (!s_launch_ready) {
+        console_sound_effect(CONSOLE_SND_DENIED, 0);
+        break;
+      }
+      DPRINTF("menu: START %s\n", s_shown.title);
+      console_launch_prepare_cancel();
+      console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus)};
+      console_launch_go(&launch);
+      break;
+    default:
+      break;
+  }
+}
+
 static void act(const console_action_t *a, uint32_t now) {
+  if (s_mode == MODE_LAUNCH) {
+    act_launch(a);
+    return;
+  }
   if (s_mode == MODE_PREVIEW) {
     int shot = s_shot;
     if (s_swap == SWAP_BROWSE) return; /* on its way back */
@@ -496,10 +549,7 @@ static void act(const console_action_t *a, uint32_t now) {
                 s_shown.title);
         console_sound_effect(
             disks_here(now) ? CONSOLE_SND_PLAY : CONSOLE_SND_DENIED, 0);
-        if (disks_here(now)) {
-          console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus)};
-          console_launch_go(&launch);
-        }
+        if (disks_here(now)) enter_launch();
         return;
       default:
         break;
@@ -849,6 +899,66 @@ static void draw_action_bar(uint32_t now) {
   }
 }
 
+/* A frame's copying: about a quarter of it, the rest for the frame. */
+#define LAUNCH_COPY_US 5000u
+
+static void draw_launch(uint64_t done, uint64_t total, const char *failed) {
+  if (s_shot_loaded) {
+    console_draw_picture_rows(s_mem.picture, CONSOLE_PIC_H, 0);
+  } else {
+    fb_chunked_clear(s_ground);
+  }
+  /* From the bottom up on a 10-pixel pitch: the reminder, the steps (or
+   * where the game is on the menu), the title. */
+  char line[64];
+  const char *steps[CONSOLE_STEP_LINES + 1];
+  int n = 0;
+  for (int k = 0; k < s_step_lines; k++) steps[n++] = s_steps[k];
+  if (n == 0) {
+    if (s_shown.menu_entry) {
+      snprintf(line, sizeof line, "Choose entry %u on the crackers' menu.",
+               (unsigned)s_shown.menu_entry);
+    } else {
+      snprintf(line, sizeof line, "Start it from the crackers' menu.");
+    }
+    steps[n++] = line;
+  }
+  const int reminder_y = 174;
+  int first_y = reminder_y - n * 10;
+  int scale = strlen(s_shown.title) <= TITLE_2X_CHARS ? 2 : 1;
+  int title_y = first_y - 4 - 8 * scale, top = title_y - 2;
+  console_draw_dither(0, top - 8, W, 8, s_ground);
+  fb_fill_rect(0, top, W, FB_CHUNKED_H - top, s_ground);
+  console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
+  for (int k = 0; k < n; k++) console_draw_small(steps[k], 8, first_y + k * 10, 15);
+  console_draw_small("Take any disk out of the ST's drive first.", 8, reminder_y, s_quiet);
+
+  /* The action bar: the copies filling it, then Fire. */
+  const int x0 = 8, y0 = 186, w = W - 16, h = 11;
+  char label[40];
+  int end = x0 + w;
+  if (failed) {
+    snprintf(label, sizeof label, "%s", failed);
+    end = x0;
+  } else if (!s_launch_ready) {
+    snprintf(label, sizeof label, "Preparing the disks");
+    end = x0 + (total ? (int)((uint64_t)w * done / total) : 0);
+  } else {
+    snprintf(label, sizeof label, "Fire: start");
+  }
+  fb_fill_rect(x0, y0, w, h, s_ground);
+  console_draw_dither(x0, y0, w, 1, s_quiet);
+  console_draw_dither(x0, y0 + h - 1, w, 1, s_quiet);
+  console_draw_text(label, x0 + 4, y0 + 2, 1, 15, -1);
+  console_draw_text("Up: back", W - 12 - 64, y0 + 2, 1, 15, -1);
+  for (int y = y0; y < y0 + h; y++) {
+    for (int x = x0; x < end; x++) {
+      uint8_t *p = &fb_chunked_buffer[y * W + x];
+      *p = *p == 15 ? s_ground : 15;
+    }
+  }
+}
+
 static void draw_preview(uint32_t now) {
   if (s_shot_loaded) {
     console_draw_picture_rows(s_mem.picture, CONSOLE_PIC_H, 0);
@@ -1005,7 +1115,7 @@ static void page_path(char *out, char c, int page) {
 static int wants(console_want_t *w) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
-  if (s_mode == MODE_PREVIEW) return preview_wants(w, n);
+  if (s_mode != MODE_BROWSE) return preview_wants(w, n);
   if (s_has_shown && !s_hero_picture &&
       (s_shown.flags & CONSOLE_HAS_TITLE)) {
     game_path(path, "GAME", s_shown.id, "PIC");
@@ -1042,16 +1152,33 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     int li = a->letter;
     s_counts[li] = console_index_count(console_rail_letter(li));
     DPRINTF("menu: the list of %c arrived, %d games\n", console_rail_letter(li), s_counts[li]);
+    char c = console_rail_letter(li);
     if (li == s_li) {
       memset(s_tiles, 0, sizeof s_tiles); /* a tile may have changed */
       enter_letter(li);
-    } else if (s_li != READY_ROW && (li == s_li - 1 || li == s_li + 1)) {
+    } else if (s_li == READY_ROW) {
+      /* its games from that letter may have moved in it */
+      for (int i = 0; i < s_nready; i++) {
+        if (s_ready[i].letter == c) {
+          memset(s_tiles, 0, sizeof s_tiles);
+          load_ready_row();
+          if (s_focus >= s_count) s_focus = s_count ? s_count - 1 : 0;
+          break;
+        }
+      }
+    } else if (li == s_li - 1 || li == s_li + 1) {
       refresh_ahead(); /* a neighbour's list: its row can be looked ahead now */
+    }
+    /* The hero's record from the new list (its flags, its files' checksums);
+     * the preview keeps the one it opened with. */
+    if (s_has_shown && s_mode == MODE_BROWSE && s_focus < s_count &&
+        s_ids[s_focus] == s_shown.id && game_letter(s_focus) == c) {
+      console_index_record(c, (unsigned)game_pos(s_focus), &s_shown);
     }
     return;
   }
   char path[CONSOLE_WANT_PATH];
-  if (s_mode == MODE_PREVIEW) {
+  if (s_mode != MODE_BROWSE) {
     if (s_shots && !s_shot_loaded) {
       shot_path(path, s_shot_kind[s_shot]);
       if (strcmp(path, a->path) == 0) {
@@ -1077,7 +1204,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     DPRINTF("menu: tile %d after %lu ms\n", t->k, (unsigned long)(now - t->want_at));
     t->loaded = false; /* loaded again from the card */
   }
-  if (s_has_shown && s_mode != MODE_PREVIEW) {
+  if (s_has_shown && s_mode == MODE_BROWSE) {
     game_path(path, "GAME", s_shown.id, "PIC");
     if (strcmp(path, a->path) == 0) {
       DPRINTF("menu: hero picture %08lX after %lu ms\n", (unsigned long)s_shown.id,
@@ -1110,6 +1237,19 @@ void console_menu_frame(void) {
   fetch_lists(now);
   read_controls(now);
   fade_frame();
+  if (s_mode == MODE_LAUNCH) {
+    uint64_t done = 0, total = 0;
+    const char *failed = NULL;
+    bool ready = console_launch_prepare_step(LAUNCH_COPY_US, &done, &total, &failed);
+    if (ready && !s_launch_ready) {
+      DPRINTF("menu: disks ready to start %s\n", s_shown.title);
+      console_sound_effect(CONSOLE_SND_READY, 0);
+    }
+    s_launch_ready = ready;
+    draw_launch(done, total, failed);
+    publish();
+    return;
+  }
   if (s_mode == MODE_PREVIEW) {
     if (!s_disks_logged && disks_here(now)) {
       s_disks_logged = true;
