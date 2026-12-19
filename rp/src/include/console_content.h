@@ -167,6 +167,19 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
                           unsigned rows, uint8_t *packed,
                           uint16_t palette[16], console_roles_t *roles);
 
+/* Ready to play: the games whose disks are all on the card, by id and
+ * letter, in READY.BIN (the most recent last). */
+#define CONSOLE_READY_MAX 64
+typedef struct {
+  uint32_t id;
+  char letter;
+} console_ready_t;
+int console_ready_load(console_ready_t *out, int max);
+bool console_ready_save(const console_ready_t *list, int n);
+
+/* A game's place in its letter's index, -1 when it is not there. */
+int console_index_find(char letter, uint32_t id);
+
 /* A game's tile: its colours, packed, and its ghost's mask. */
 /* Tiles come in pages of 8, in the order of a letter's index
  * (TILE/<L>/<nn>.TIL): game k's is entry k % 8 of page k / 8. */

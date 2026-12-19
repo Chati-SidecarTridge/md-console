@@ -17,9 +17,14 @@
 
 /* FatFs over the host's files: a file is read whole when it is opened. */
 FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
-  (void)mode;
   char host[256];
   snprintf(host, sizeof host, "%s%s", ROOT, path);
+  fp->host = NULL;
+  if (mode & FA_WRITE) {
+    fp->host = fopen(host, "wb");
+    fp->data = NULL;
+    return fp->host ? FR_OK : FR_NO_FILE;
+  }
   FILE *f = fopen(host, "rb");
   if (!f) return FR_NO_FILE;
   fseek(f, 0, SEEK_END);
@@ -45,9 +50,15 @@ FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
   return FR_OK;
 }
 FRESULT f_close(FIL *fp) {
+  if (fp->host) fclose(fp->host);
+  fp->host = NULL;
   free((void *)fp->data);
   fp->data = NULL;
   return FR_OK;
+}
+FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
+  *bw = (UINT)fwrite(buff, 1, btw, fp->host);
+  return *bw == btw ? FR_OK : FR_DISK_ERR;
 }
 FRESULT f_stat(const char *path, FILINFO *fno) {
   FIL f;
@@ -170,6 +181,18 @@ int main(void) {
   CHECK_EQ(set.disk[1].crc, 0x903DDBCEu);
   CHECK(set.disk[1].writes);
   CHECK(!console_set_load(0x0BADF00D, &set)); /* not on the card */
+
+  /* A game's place in its letter; the ready list written and read back. */
+  CHECK_EQ(console_index_find('B', 0xC19C3616), 1);
+  CHECK_EQ(console_index_find('B', 0x12345678), -1);
+  CHECK_EQ(console_index_find('Q', 0xC19C3616), -1);
+  console_ready_t ready[3] = {{0x1CCEC09E, 'B'}, {0xC19C3616, 'B'}, {0xAABBCCDD, 'T'}};
+  CHECK(console_ready_save(ready, 3));
+  console_ready_t back[CONSOLE_READY_MAX];
+  CHECK_EQ(console_ready_load(back, CONSOLE_READY_MAX), 3);
+  CHECK_EQ(back[2].id, 0xAABBCCDDu);
+  CHECK_EQ(back[2].letter, 'T');
+  CHECK_EQ(console_ready_load(back, 2), 2); /* no more than asked */
 
   /* The tunes' list. */
   CHECK_EQ(console_tunes_count(), 2);

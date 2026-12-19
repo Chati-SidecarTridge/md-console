@@ -2,7 +2,7 @@
 # reset restarts the ST and not the Multi-device; the ST's new session
 # drains the ring from its start again and the tune plays on. Recorded to
 # after-reset.wav.
-expect tunes sound: [0-9]+ tunes on the card, music on
+expect tunes sound: [0-9]+ tunes (listed|on the card), music on
 expect hello ST hello #1: machine
 expect session menu: new ST session
 sleep 2

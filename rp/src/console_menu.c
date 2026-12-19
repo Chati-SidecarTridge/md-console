@@ -62,8 +62,9 @@ typedef struct {
   uint32_t id;
   bool loaded;
   bool missing;
-  char letter;      /* its letter */
-  int k;            /* its game's place in the letter's index */
+  char letter;      /* its game's letter */
+  int k;            /* its place in the row */
+  int pos;          /* its game's place in its letter's index (its tile page) */
   uint32_t crc;     /* its tile page's CRC-32, when it is not on the card */
   uint32_t want_at; /* when it was first wanted (for the log) */
   uint32_t used;
@@ -74,7 +75,16 @@ typedef struct {
 static console_input_t s_input;
 static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
-static int s_li;                      /* the letter in view */
+static int s_li;                      /* the row in view: a letter, or READY_ROW */
+/* "Ready to play" (READY.BIN): the games whose disks are all on the card,
+ * the row before '0'. Its games come from every letter, so each keeps its
+ * letter and its place there. */
+#define READY_ROW (-1)
+static console_ready_t s_ready[CONSOLE_READY_MAX];
+static int s_nready;
+static char s_row_letter[CONSOLE_READY_MAX];
+static int16_t s_row_pos[CONSOLE_READY_MAX];
+static uint16_t s_ready_focus;
 #if defined(_DEBUG) && (_DEBUG != 0)
 /* Debug builds: test downloads from the card's NETTEST.TXT, fetched after the
  * missing letters, one line each, "host-path card-path" (tools/dev/README.md:
@@ -170,7 +180,11 @@ static const console_roles_t k_grey_roles = {.ground = 0, .quiet = 3};
 
 static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 
-static char letter(void) { return console_rail_letter(s_li); }
+static char letter(void) { return s_li == READY_ROW ? '*' : console_rail_letter(s_li); }
+/* Game k of the row: its letter, and its place in that letter's index. */
+static char game_letter(int k) { return s_li == READY_ROW ? s_row_letter[k] : letter(); }
+static int game_pos(int k) { return s_li == READY_ROW ? s_row_pos[k] : k; }
+static int letter_index(char c) { return c == '0' ? 0 : c - 'A' + 1; }
 
 /* The letter in view: its ids and flags in one pass, its focus as left. */
 /* The rows above and below, one step ahead: the tile page around each
@@ -199,13 +213,57 @@ static void refresh_ahead(void) {
   ahead_of(s_li - 1);
 }
 
+/* The ready row's games, found in their letters; one no longer there (its
+ * letter's index changed) leaves the list. */
+static void load_ready_row(void) {
+  int n = 0, kept = 0;
+  for (int i = 0; i < s_nready; i++) {
+    int pos = console_index_find(s_ready[i].letter, s_ready[i].id);
+    console_game_t rec;
+    if (pos < 0 || !console_index_record(s_ready[i].letter, (unsigned)pos, &rec)) continue;
+    s_ready[kept++] = s_ready[i];
+    s_ids[n] = rec.id;
+    s_flags[n] = rec.flags;
+    s_row_letter[n] = s_ready[i].letter;
+    s_row_pos[n] = (int16_t)pos;
+    n++;
+  }
+  if (kept != s_nready) {
+    s_nready = kept;
+    console_ready_save(s_ready, s_nready);
+  }
+  s_count = n;
+}
+
+/* A game whose disks are all on the card joins the ready row (the most
+ * recent last; the oldest leaves when it is full). */
+static void mark_ready(uint32_t id, char c) {
+  for (int i = 0; i < s_nready; i++) {
+    if (s_ready[i].id == id) return;
+  }
+  if (s_nready == CONSOLE_READY_MAX) {
+    memmove(s_ready, s_ready + 1, sizeof s_ready[0] * (CONSOLE_READY_MAX - 1));
+    s_nready--;
+  }
+  s_ready[s_nready].id = id;
+  s_ready[s_nready].letter = c;
+  s_nready++;
+  console_ready_save(s_ready, s_nready);
+  DPRINTF("menu: %08lX ready to play, %d games ready\n", (unsigned long)id, s_nready);
+}
+
 static void enter_letter(int li) {
   s_li = li;
-  s_count = s_counts[li] > 0
-                ? console_index_load(letter(), s_ids, s_flags, MAX_LETTER_GAMES)
-                : 0;
-  if (s_count < 0) s_count = 0;
-  s_focus = s_focus_of[li] < s_count ? s_focus_of[li] : 0;
+  if (li == READY_ROW) {
+    load_ready_row();
+    s_focus = s_ready_focus < s_count ? s_ready_focus : 0;
+  } else {
+    s_count = s_counts[li] > 0
+                  ? console_index_load(letter(), s_ids, s_flags, MAX_LETTER_GAMES)
+                  : 0;
+    if (s_count < 0) s_count = 0;
+    s_focus = s_focus_of[li] < s_count ? s_focus_of[li] : 0;
+  }
   s_scroll = console_row_scroll(s_focus);
   s_focus_at = now_ms();
   refresh_ahead();
@@ -249,7 +307,7 @@ static void show_game(int k) {
     return;
   }
   if (s_has_shown && s_shown.id == s_ids[k]) return;
-  if (!console_index_record(letter(), (unsigned)k, &s_shown)) return;
+  if (!console_index_record(game_letter(k), (unsigned)game_pos(k), &s_shown)) return;
   s_has_shown = true;
   uint16_t pal[16];
   console_roles_t roles;
@@ -271,21 +329,23 @@ static tile_slot_t *tile_for(int k) {
   uint32_t id = s_ids[k];
   tile_slot_t *slot = NULL, *oldest = &s_tiles[0];
   for (int i = 0; i < TILE_CACHE; i++) {
-    if (s_tiles[i].loaded && s_tiles[i].id == id) slot = &s_tiles[i];
+    if (s_tiles[i].loaded && s_tiles[i].id == id && s_tiles[i].k == k) slot = &s_tiles[i];
     if (s_tiles[i].used < oldest->used) oldest = &s_tiles[i];
   }
   if (!slot) {
     slot = oldest;
     slot->id = id;
-    slot->letter = letter();
+    slot->letter = game_letter(k);
     slot->k = k;
+    slot->pos = game_pos(k);
     slot->loaded = true;
     slot->crc = 0;
     slot->missing = !(s_flags[k] & CONSOLE_HAS_TITLE) ||
-                    !console_tile_load(letter(), (unsigned)k, id, slot->colours, slot->ghost);
+                    !console_tile_load(slot->letter, (unsigned)slot->pos, id, slot->colours,
+                                       slot->ghost);
     console_game_t rec; /* not on the card: what it must arrive as */
     if (slot->missing && (s_flags[k] & CONSOLE_HAS_TITLE) &&
-        console_index_record(letter(), (unsigned)k, &rec)) {
+        console_index_record(slot->letter, (unsigned)slot->pos, &rec)) {
       slot->crc = rec.crc[CONSOLE_CRC_TIL];
       slot->want_at = now_ms();
     }
@@ -310,8 +370,14 @@ void console_menu_init(void) {
 #if defined(_DEBUG) && (_DEBUG != 0)
   load_dev_fetches();
 #endif
-  /* Start at A when it is there, else at the first letter that is. */
+  /* Start at the games ready to play when there are any, else at A when it
+   * is there, else at the first letter that is. */
+  s_nready = console_ready_load(s_ready, CONSOLE_READY_MAX);
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
+  if (s_nready > 0) {
+    enter_letter(READY_ROW);
+    if (s_count == 0) enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
+  }
   show_game(s_focus);
   cut_palette();
   memcpy(s_pal_sent, s_pal_now, sizeof s_pal_sent);
@@ -436,8 +502,12 @@ static void act(const console_action_t *a, uint32_t now) {
     case CONSOLE_UP:
     case CONSOLE_DOWN: {
       int to = s_li + (a->button == CONSOLE_UP ? -1 : 1);
-      if (to >= 0 && to < CONSOLE_LETTERS) {
-        s_focus_of[s_li] = (uint16_t)s_focus;
+      if (to >= (s_nready > 0 ? READY_ROW : 0) && to < CONSOLE_LETTERS) {
+        if (s_li == READY_ROW) {
+          s_ready_focus = (uint16_t)s_focus;
+        } else {
+          s_focus_of[s_li] = (uint16_t)s_focus;
+        }
         enter_letter(to);
         s_slide = a->button == CONSOLE_UP ? -ROW_SLIDE : ROW_SLIDE;
       }
@@ -505,7 +575,7 @@ static void fit(char *out, size_t size, const char *s, int width, int char_w) {
 
 static void draw_row(void) {
   int y = ROW_Y + s_slide;
-  if (s_counts[s_li] < 0) { /* the letter's list is on its way */
+  if (s_li != READY_ROW && s_counts[s_li] < 0) { /* the letter's list is on its way */
     for (int i = 0; i < 5; i++) {
       console_draw_tile_waiting(CONSOLE_ROW_X + i * CONSOLE_TILE_PITCH, y,
                                 s_ground, s_quiet);
@@ -557,6 +627,11 @@ static void draw_hero(void) {
 /* Every letter, the one in view in white; a letter whose list is not on the
  * card yet is faint. */
 static void draw_rail(void) {
+  if (s_nready > 0) { /* ready to play, before '0' */
+    int x = console_rail_x(-1, W);
+    if (s_li == READY_ROW) fb_fill_rect(x - 2, RAIL_Y - 2, 11, 11, 15);
+    console_draw_text("*", x, RAIL_Y, 1, s_li == READY_ROW ? s_ground : s_quiet, -1);
+  }
   for (int i = 0; i < CONSOLE_LETTERS; i++) {
     int x = console_rail_x(i, W);
     char s[2] = {console_rail_letter(i), 0};
@@ -573,7 +648,9 @@ static void draw_rail(void) {
 /* Where the focus is in its letter: a count, and a bar with its place. */
 static void draw_position(void) {
   char text[24];
-  if (s_counts[s_li] < 0) {
+  if (s_li == READY_ROW) {
+    snprintf(text, sizeof text, "%d of %d ready", s_count ? s_focus + 1 : 0, s_count);
+  } else if (s_counts[s_li] < 0) {
     snprintf(text, sizeof text, "%s",
              console_net_state() == CONSOLE_NET_UP ||
                      console_net_state() == CONSOLE_NET_JOINING
@@ -874,8 +951,8 @@ static int preview_wants(console_want_t *w, int n) {
   return n;
 }
 
-static void page_path(char *out, int page) {
-  snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", letter(), page);
+static void page_path(char *out, char c, int page) {
+  snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", c, page);
 }
 
 /* What the screen lacks, most wanted first: the hero's picture, then the
@@ -893,11 +970,12 @@ static int wants(console_want_t *w) {
     int k = s_focus + (d & 1 ? -(d + 1) / 2 : d / 2);
     for (int i = 0; i < TILE_CACHE; i++) {
       tile_slot_t *t = &s_tiles[i];
-      if (!t->loaded || !t->missing || t->k != k || t->letter != letter()) continue;
-      int page = k / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
-      int entries = s_count - first < (int)CONSOLE_TILES_A_PAGE ? s_count - first
-                                                                  : (int)CONSOLE_TILES_A_PAGE;
-      page_path(path, page);
+      if (!t->loaded || !t->missing || t->k != k) continue;
+      int count = s_counts[letter_index(t->letter)];
+      int page = t->pos / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
+      int entries = count - first < (int)CONSOLE_TILES_A_PAGE ? count - first
+                                                                : (int)CONSOLE_TILES_A_PAGE;
+      page_path(path, t->letter, page);
       want(w, &n, path, CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries, t->crc);
     }
   }
@@ -922,7 +1000,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     if (li == s_li) {
       memset(s_tiles, 0, sizeof s_tiles); /* a tile may have changed */
       enter_letter(li);
-    } else if (li == s_li - 1 || li == s_li + 1) {
+    } else if (s_li != READY_ROW && (li == s_li - 1 || li == s_li + 1)) {
       refresh_ahead(); /* a neighbour's list: its row can be looked ahead now */
     }
     return;
@@ -948,8 +1026,8 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
   }
   for (int i = 0; i < TILE_CACHE; i++) {
     tile_slot_t *t = &s_tiles[i];
-    if (!t->loaded || !t->missing || t->letter != letter()) continue;
-    page_path(path, t->k / (int)CONSOLE_TILES_A_PAGE);
+    if (!t->loaded || !t->missing) continue;
+    page_path(path, t->letter, t->pos / (int)CONSOLE_TILES_A_PAGE);
     if (strcmp(path, a->path) != 0) continue;
     DPRINTF("menu: tile %d after %lu ms\n", t->k, (unsigned long)(now - t->want_at));
     t->loaded = false; /* loaded again from the card */
@@ -970,7 +1048,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
  * Debug builds then fetch NETTEST.TXT's test downloads. */
 static void fetch_lists(uint32_t now) {
   console_want_t w[CONSOLE_WANTS_MAX];
-  console_sync_focus(s_li);
+  console_sync_focus(s_li == READY_ROW ? 0 : s_li);
   console_sync_wants(w, wants(w));
   console_arrival_t a;
   if (console_sync_poll(now, &a)) arrived(&a, now);
@@ -991,6 +1069,7 @@ void console_menu_frame(void) {
     if (!s_disks_logged && disks_here(now)) {
       s_disks_logged = true;
       DPRINTF("menu: disks of %s here\n", s_shown.title);
+      mark_ready(s_shown.id, game_letter(s_focus));
       console_sound_effect(CONSOLE_SND_READY, 0);
     }
     draw_preview(now);

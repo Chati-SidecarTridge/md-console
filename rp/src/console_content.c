@@ -259,6 +259,69 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
   return ok;
 }
 
+int console_ready_load(console_ready_t *out, int max) {
+  char path[PATH_MAX_LEN];
+  uint8_t e[8];
+  console_content_file_path("READY.BIN", path);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return 0;
+  UINT got = 0;
+  int n = 0;
+  if (f_read(&f, e, 8, &got) == FR_OK && got == 8 && memcmp(e, "MDCR", 4) == 0 && e[4] == 'Y') {
+    while (n < max && f_read(&f, e, 8, &got) == FR_OK && got == 8) {
+      out[n].id = le32(e);
+      out[n].letter = (char)e[4];
+      n++;
+    }
+  }
+  f_close(&f);
+  return n;
+}
+
+bool console_ready_save(const console_ready_t *list, int n) {
+  char path[PATH_MAX_LEN];
+  uint8_t e[8] = {'M', 'D', 'C', 'R', 'Y', 1, 0, 0};
+  console_content_file_path("READY.BIN", path);
+  FIL f;
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+  UINT put = 0;
+  bool ok = f_write(&f, e, 8, &put) == FR_OK;
+  for (int i = 0; ok && i < n; i++) {
+    memset(e, 0, sizeof e);
+    e[0] = (uint8_t)list[i].id;
+    e[1] = (uint8_t)(list[i].id >> 8);
+    e[2] = (uint8_t)(list[i].id >> 16);
+    e[3] = (uint8_t)(list[i].id >> 24);
+    e[4] = (uint8_t)list[i].letter;
+    ok = f_write(&f, e, 8, &put) == FR_OK;
+  }
+  f_close(&f);
+  return ok;
+}
+
+int console_index_find(char letter, uint32_t id) {
+  char path[PATH_MAX_LEN];
+  console_index_path(letter, path);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return -1;
+  uint8_t head[INDEX_HEADER], r[4];
+  UINT got = 0;
+  int found = -1;
+  if (f_read(&f, head, sizeof head, &got) == FR_OK && got == sizeof head &&
+      memcmp(head, "MDCI", 4) == 0 && le16(head + 8) == RECORD_BYTES) {
+    int count = le16(head + 6);
+    for (int k = 0; k < count && found < 0; k++) {
+      if (f_lseek(&f, INDEX_HEADER + (FSIZE_t)k * RECORD_BYTES) != FR_OK ||
+          f_read(&f, r, 4, &got) != FR_OK || got != 4) {
+        break;
+      }
+      if (le32(r) == id) found = k;
+    }
+  }
+  f_close(&f);
+  return found;
+}
+
 void console_tile_page_path(char letter, unsigned page, char path[CONSOLE_PATH_MAX]) {
   snprintf(path, PATH_MAX_LEN, "%s/TILE/%c/%02u.TIL", s_folder, letter, page);
 }
