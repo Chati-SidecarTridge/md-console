@@ -57,6 +57,7 @@ void emul_start() {
     DPRINTF("launch: game %08lX of %c, disk set %08lX\n",
             (unsigned long)launch.game_id, launch.letter,
             (unsigned long)launch.set_id);
+    console_launch_run(&launch); /* the game's floppy, not the menu */
   }
   // RP2040 RAM is undefined at power-on; firmware.py only emits the
   // bytes up to the last non-zero in BOOT.BIN (padded to 64 KB), so

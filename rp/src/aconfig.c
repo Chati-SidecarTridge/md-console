@@ -5,12 +5,29 @@
 // loader reads only as many stored entries as there are defaults, so one
 // default fewer silently drops the last setting a user saved. To retire a
 // setting, leave its entry here and stop reading it.
-static SettingsConfigEntry defaultEntries[] = {
+static const SettingsConfigEntry defaultEntries[] = {
     {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/console"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
     {ACONFIG_PARAM_MUSIC, SETTINGS_TYPE_BOOL, "true"},
     {ACONFIG_PARAM_HOST, SETTINGS_TYPE_STRING, ACONFIG_HOST_DEFAULT},
     {ACONFIG_PARAM_CACHE_FREE, SETTINGS_TYPE_INT, "64"},
+    /* The floppy, as the collection's tests ran it: enabled, booting, XBIOS
+     * trap on, drive B empty. A launch fills the drive A slots in RAM. */
+    {ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_FOLDER, SETTINGS_TYPE_STRING, "/console"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_B, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_BOOT_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_XBIOS_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_2, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_3, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_4, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_5, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_6, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_7, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_8, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_9, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_10, SETTINGS_TYPE_STRING, ""},
 };
 
 // Create a global context for our settings

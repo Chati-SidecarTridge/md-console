@@ -261,6 +261,36 @@ PAIRS = [
 PROFILES = ("50FPS", "25FPS")
 
 
+class LaunchImage(unittest.TestCase):
+    """The launch image (target/atarist/src/launch/) against the RP's copy of
+    the Drives Emulator's floppy: the window layout floppy.s and floppy.c
+    share, where floppy.s sits, and the build's limit on LAUNCH.BIN."""
+
+    def setUp(self):
+        launch = os.path.join(ST_SRC, "launch")
+        self.floppy_s = asm_equs(os.path.join(launch, "floppy.s"))
+        self.launch_s = asm_equs(os.path.join(launch, "launch.s"))
+        inc = os.path.join(RP_SRC, "include")
+        self.rp = c_defines(os.path.join(inc, "chandler.h"), os.path.join(inc, "floppy.h"))
+        with open(os.path.join(launch, "launch.ld")) as f:
+            self.ld = f.read()
+        with open(os.path.join(REPO, "target", "atarist", "build.sh")) as f:
+            self.launch_max = int(re.search(r"^launch_max=(\d+)", f.read(), re.M).group(1))
+
+    def test_exchange_area(self):
+        f = self.floppy_s
+        self.assertEqual(f["RANDOM_TOKEN_ADDR"] - f["ROM4_START_ADDR"],
+                         self.rp["CHANDLER_RANDOM_TOKEN_OFFSET"])
+        self.assertEqual(f["FLOPPYEMUL_GAP_SIZE"], self.rp["FLOPPYEMUL_GAP_SIZE"])
+
+    def test_floppy_placed(self):
+        at = int(re.search(r"\.text_floppy\s+(0x[0-9A-Fa-f]+)", self.ld).group(1), 16)
+        self.assertEqual(self.launch_s["FLOPPYEMUL"] - self.launch_s["ROM4_ADDR"], at)
+
+    def test_image_ends_before_the_exchange_area(self):
+        self.assertEqual(self.launch_max, self.rp["CHANDLER_RANDOM_TOKEN_OFFSET"])
+
+
 class Layout(unittest.TestCase):
 
     def test_pairs_agree(self):

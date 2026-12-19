@@ -26,4 +26,9 @@ void console_launch_go(const console_launch_t *launch);
  * record is cleared, so the restart after it is the menu again. */
 bool console_launch_take(console_launch_t *out);
 
+/* At boot after a launch, in place of the menu: serves the launch image (the
+ * Drives Emulator's floppy), puts the game's disk set in drive A's slots in
+ * its order and runs the floppy until the RP restarts. Does not return. */
+void console_launch_run(const console_launch_t *launch);
+
 #endif /* CONSOLE_LAUNCH_H */

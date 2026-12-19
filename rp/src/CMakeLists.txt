@@ -128,6 +128,9 @@ target_sources(${PROJECT_NAME} PRIVATE
         console_input.c
         console_menu.c
         console_launch.c
+        chandler.c
+        floppy.c
+        console_floppy.c
         console_content.c
         console_draw.c
         crc32.c
@@ -316,6 +319,11 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     PICO_STACK_SIZE=0x1000
     PICO_USE_STACK_GUARDS=1)
 
+
+# The Drives Emulator's floppy (floppy.c, chandler.c, and console_floppy.c,
+# which includes their headers) runs from flash: include/launch_in_flash.h.
+set_source_files_properties(floppy.c chandler.c console_floppy.c PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/include/launch_in_flash.h")
 
 # Remove unused data. The ELF keeps its symbol table: it never reaches the
 # .uf2 (byte-identical either way), and the SWD tools find the cartridge
