@@ -333,7 +333,8 @@ md-console's content as a catalogue's host would serve it, from this computer, s
 EmuMD can fetch it before anything is hosted: latency, KB/s, a slow first byte and dropped
 connections for every request (`/_knobs` changes them while it runs), and failures for one file by
 a prefix on its path (`/_404/`, `/_500/`, `/_html200/`, `/_truncated/`, `/_stall/`, `/_drop/`,
-`/_slow/`, `/_redirect/`, a 302 to the plain path). The firmware asks for fixed paths, so
+`/_slow/`, `/_redirect/`, a 302 to the plain path, `/_chunked/`, the file with
+`Transfer-Encoding: chunked`). The firmware asks for fixed paths, so
 `/_knobs?fail=404` (any of those names) makes every plain request fail that way until `fail=`;
 `fail=redirect` sends each to `/_direct/<path>`, which the knob leaves alone. HTTPS uses a self-signed certificate made on first run
 (`tools/dev/builds/content-server-cert/`). Every request is logged with its time, path, status,

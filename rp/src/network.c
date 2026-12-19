@@ -119,22 +119,6 @@ static void network_updateCurrentNetworkInfoRadio(void) {
 }
 #endif
 
-// Strip leading and trailing ASCII whitespace (' ', '\t', '\r', '\n')
-// from a NUL-terminated string in place. Returns a pointer into the
-// same buffer; the input pointer is consumed only for the leading-
-// whitespace skip, the trailing whitespace is replaced with '\0'.
-static char *network_trim_ascii_spaces(char *text) {
-  while (*text == ' ' || *text == '\t') {
-    ++text;
-  }
-  size_t len = strlen(text);
-  while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
-                     text[len - 1] == '\r' || text[len - 1] == '\n')) {
-    text[--len] = '\0';
-  }
-  return text;
-}
-
 // A static TCP/IP configuration is validated before the interface is touched.
 // The address, netmask and gateway used to go straight from
 // settings_find_entry(...)->value, with no NULL check, into ipaddr_addr(),
@@ -155,77 +139,6 @@ static void network_rejectStaticConfig(const char *reason) {
   staticConfigRejected = true;
   snprintf(staticConfigReason, sizeof(staticConfigReason), "%s", reason);
   DPRINTF("Static IP rejected (%s); falling back to DHCP\n", reason);
-}
-
-// Four decimal octets and nothing else.
-static bool network_parseDottedQuad(const char *text, ip_addr_t *out) {
-  if (text == NULL) {
-    return false;
-  }
-  uint32_t octets[4] = {0};
-  int count = 0;
-  const char *p = text;
-  while (*p != '\0' && count < 4) {
-    if (*p < '0' || *p > '9') {
-      return false;
-    }
-    uint32_t value = 0;
-    int digits = 0;
-    while (*p >= '0' && *p <= '9') {
-      value = (value * 10u) + (uint32_t)(*p - '0');
-      digits++;
-      if (digits > 3 || value > 255u) {
-        return false;
-      }
-      p++;
-    }
-    octets[count++] = value;
-    if (*p == '.') {
-      p++;
-      if (*p == '\0') {
-        return false;  // trailing dot
-      }
-    } else if (*p != '\0') {
-      return false;
-    }
-  }
-  if (count != 4 || *p != '\0') {
-    return false;
-  }
-  IP4_ADDR(out, octets[0], octets[1], octets[2], octets[3]);
-  return true;
-}
-
-// Reads one setting as a dotted quad. Returns false, with the reason already
-// reported, when the key is missing, empty or malformed.
-static bool network_readDottedQuad(const char *key, const char *what,
-                                   ip_addr_t *out) {
-  SettingsConfigEntry *entry = settings_find_entry(gconfig_getContext(), key);
-  if (entry == NULL || entry->value[0] == '\0') {
-    char reason[40];
-    snprintf(reason, sizeof(reason), "no %s", what);
-    network_rejectStaticConfig(reason);
-    return false;
-  }
-  char buf[NETWORK_MAX_STRING_LENGTH];
-  snprintf(buf, sizeof(buf), "%s", entry->value);
-  if (!network_parseDottedQuad(network_trim_ascii_spaces(buf), out)) {
-    char reason[40];
-    snprintf(reason, sizeof(reason), "bad %s", what);
-    network_rejectStaticConfig(reason);
-    return false;
-  }
-  return true;
-}
-
-// A netmask has to be a run of ones followed by a run of zeros.
-static bool network_netmaskIsContiguous(const ip_addr_t *mask) {
-  uint32_t host = lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(mask)));
-  if (host == 0u) {
-    return false;
-  }
-  uint32_t inverted = ~host;
-  return (inverted & (inverted + 1u)) == 0u;
 }
 
 static uint32_t getCountryCode(char *code, char **validCountryStr) {
@@ -305,91 +218,6 @@ static u_int32_t getAuthPicoCode(uint16_t connectCode) {
   }
 }
 // NOLINTEND(readability-magic-numbers)
-
-// Function to parse and clean up an SSID string
-// If the SSID is longer than MAX_SSID_LENGTH, it is truncated.
-// If the SSID does not comply with the standard, it is cleaned up.
-// Returns true if valid, false otherwise.
-bool network_parseSSID(const char *ssid, char *outSSID) {
-  if (ssid == NULL || outSSID == NULL) {
-    return false;
-  }
-
-  // IEEE 802.11 SSID rules:
-  //  - Length: 1..32 bytes (MAX_SSID_LENGTH must be <= 33)
-  //  - May not be all spaces
-  //  - Cannot have control/non-printable chars (typically 0x20..0x7E allowed)
-
-  size_t inLen = strnlen(ssid, MAX_SSID_LENGTH * 2);  // catch crazy input
-  if (inLen == 0) {
-    outSSID[0] = '\0';
-    return false;
-  }
-
-  // Clean: Copy only allowed chars up to MAX_SSID_LENGTH-1
-  size_t outLen = 0;
-  for (size_t i = 0; i < inLen && outLen < MAX_SSID_LENGTH - 1; ++i) {
-    char c = ssid[i];
-    // Only printable ASCII (0x20-0x7E), disallow control characters
-    if ((unsigned char)c >= 0x20 && (unsigned char)c <= 0x7E) {
-      outSSID[outLen++] = c;
-    }
-  }
-  outSSID[outLen] = '\0';
-
-  // Check: Not empty, not all spaces, not all filtered out
-  if (outLen == 0) return false;
-  for (size_t i = 0; i < outLen; ++i) {
-    if (outSSID[i] != ' ') return true;
-  }
-  return false;
-}
-
-// Function to parse and clean up the password string
-// of a WiFi network complying with the IEEE 802.11 standard.
-// If the password is longer than WIFI_AP_PASS_MAX_LENGTH,
-// it is truncated.
-// Returns true if valid, false otherwise.
-bool network_parsePassword(const char *password, char *outPassword) {
-  if (password == NULL || outPassword == NULL) {
-    return false;
-  }
-
-  // IEEE 802.11 password rules:
-  //  - WPA2 minimum length: 8 chars (WEP: 5/13/16/29/etc)
-  //  - WPA2 maximum length: 63 bytes
-  //  - Only printable ASCII chars (0x20-0x7E) are valid
-  //  - Not all spaces
-
-  size_t inLen =
-      strnlen(password, WIFI_AP_PASS_MAX_LENGTH * 2);  // catch crazy input
-  if (inLen == 0) {
-    outPassword[0] = '\0';
-    return false;
-  }
-
-  // Clean: Copy only allowed chars up to WIFI_AP_PASS_MAX_LENGTH-1
-  size_t outLen = 0;
-  for (size_t i = 0; i < inLen && outLen < WIFI_AP_PASS_MAX_LENGTH - 1; ++i) {
-    char c = password[i];
-    // Only printable ASCII (0x20-0x7E)
-    if ((unsigned char)c >= 0x20 && (unsigned char)c <= 0x7E) {
-      outPassword[outLen++] = c;
-    }
-  }
-  outPassword[outLen] = '\0';
-
-  // Check: Not empty, not all spaces, not all filtered out
-  if (outLen == 0) return false;
-  for (size_t i = 0; i < outLen; ++i) {
-    if (outPassword[i] != ' ') {
-      // Ensure password length is at least 8 characters
-      if (outLen >= 8) return true;
-      return false;
-    }
-  }
-  return false;
-}
 
 // Setter for the callback function
 void network_setPollingCallback(NetworkPollingCallback callback) {
@@ -626,7 +454,10 @@ static void wifiLinkCallback(struct netif *netif) {
 
 static void networkStatusCallback(struct netif *netif) {
   DPRINTF("WiFi Status: %s\n", (netif_is_up(netif) ? "UP" : "DOWN"));
-  if (netif_is_up(netif)) {
+  // lwIP calls this on any address change, and the driver brings the netif up
+  // at init: a static address, set before the join, must not count as
+  // connected. Only the link says the join has happened. (Booster's fix.)
+  if (netif_is_up(netif) && netif_is_link_up(netif)) {
     connectionStatus = CONNECTED_WIFI_IP;
     snprintf(connectionStatusStr, sizeof(connectionStatusStr), "LINK UP");
     DPRINTF("IP address allocated: %s\n", ipaddr_ntoa(netif_ip_addr4(netif)));
@@ -746,24 +577,39 @@ wifi_sta_conn_process_status_t network_wifiStaConnect() {
     DPRINTF("Static IP enabled\n");
     // Validate everything before touching the interface, so a bad setting
     // leaves DHCP running instead of half-applying a broken configuration.
+    // Booster's checks first (network_parse.c: strict dotted quads, a
+    // contiguous netmask, one or two DNS servers), then two more the
+    // template had: an address a host can use, and a gateway on its subnet.
     ip_addr_t ipaddr;
     ip_addr_t netmask;
     ip_addr_t gwy;
-    bool ok = network_readDottedQuad(PARAM_WIFI_IP, "IP", &ipaddr) &&
-              network_readDottedQuad(PARAM_WIFI_NETMASK, "netmask", &netmask) &&
-              network_readDottedQuad(PARAM_WIFI_GATEWAY, "gateway", &gwy);
-    if (ok && !network_netmaskIsContiguous(&netmask)) {
-      network_rejectStaticConfig("bad netmask");
-      ok = false;
+    network_static_config_t config;
+    const char *values[4];
+    static const char *const keys[4] = {PARAM_WIFI_IP, PARAM_WIFI_NETMASK,
+                                        PARAM_WIFI_GATEWAY, PARAM_WIFI_DNS};
+    for (int i = 0; i < 4; i++) {
+      SettingsConfigEntry *entry = settings_find_entry(gconfig_getContext(), keys[i]);
+      values[i] = entry != NULL ? entry->value : "";
     }
-    if (ok) {
+    const char *bad =
+        network_checkStaticConfig(values[0], values[1], values[2], values[3],
+                                  &config);
+    bool ok = bad == NULL;
+    if (!ok) {
+      char reason[40];
+      snprintf(reason, sizeof(reason), "bad %s", bad);
+      network_rejectStaticConfig(reason);
+    } else {
+      ip4addr_aton(config.address, ip_2_ip4(&ipaddr));
+      ip4addr_aton(config.netmask, ip_2_ip4(&netmask));
+      ip4addr_aton(config.gateway, ip_2_ip4(&gwy));
       uint32_t host = lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(&ipaddr)));
-      if (host == 0u || host == 0xFFFFFFFFu || (host >> 24) >= 224u) {
+      if ((host >> 24) >= 224u) {
         network_rejectStaticConfig("unusable IP");
         ok = false;
       }
     }
-    if (ok && !ip4_addr_isany_val(*ip_2_ip4(&gwy))) {
+    if (ok) {
       uint32_t m = ip4_addr_get_u32(ip_2_ip4(&netmask));
       if ((ip4_addr_get_u32(ip_2_ip4(&gwy)) & m) !=
           (ip4_addr_get_u32(ip_2_ip4(&ipaddr)) & m)) {
@@ -782,45 +628,22 @@ wifi_sta_conn_process_status_t network_wifiStaConnect() {
     DPRINTF("Netmask: %s\n", ipaddr_ntoa(&netmask));
     DPRINTF("Gateway: %s\n", ipaddr_ntoa(&gwy));
 
-    // Now set the DNS
-    // The values in PARAM_WIFI_DNS are separated by commas. Only one or two
-    // values are allowed
-    SettingsConfigEntry *entry =
-        settings_find_entry(gconfig_getContext(), PARAM_WIFI_DNS);
-    if (entry == NULL || entry->value == NULL) {
-      DPRINTF("Error: DNS configuration is missing.\n");
+    // The DNS servers, canonical "a" or "a,b", or none.
+    if (config.dns[0] == '\0') {
+      DPRINTF("No DNS servers set\n");
     } else {
-      // Stack-local copy avoids strdup()/free() and the leak-path on
-      // early-return that the previous version had. Tolerate whitespace
-      // around the comma separator (e.g. "8.8.8.8, 8.8.4.4") via
-      // network_trim_ascii_spaces.
-      char dnsCopy[(NETWORK_MAX_STRING_LENGTH * 2) + 2] = {0};
-      snprintf(dnsCopy, sizeof(dnsCopy), "%s", entry->value);
-
-      char *dns1 = network_trim_ascii_spaces(dnsCopy);
-      char *dns2 = strchr(dns1, ',');
+      char *dns2 = strchr(config.dns, ',');
       if (dns2 != NULL) {
         *dns2++ = '\0';
-        dns2 = network_trim_ascii_spaces(dns2);
       }
-
-      ip_addr_t dns1Ip;
-      ip_addr_t dns2Ip;
-      if (dns1[0] == '\0' ||
-          (dns1Ip.addr = ipaddr_addr(dns1)) == IPADDR_NONE) {
-        DPRINTF("Error: Invalid DNS1 address.\n");
-      } else {
-        dns_setserver(0, &dns1Ip);
-        DPRINTF("DNS1: %s\n", ipaddr_ntoa(&dns1Ip));
-
-        if (dns2 != NULL && dns2[0] != '\0') {
-          if ((dns2Ip.addr = ipaddr_addr(dns2)) == IPADDR_NONE) {
-            DPRINTF("Error: Invalid DNS2 address.\n");
-          } else {
-            dns_setserver(1, &dns2Ip);
-            DPRINTF("DNS2: %s\n", ipaddr_ntoa(&dns2Ip));
-          }
-        }
+      ip_addr_t dnsIp;
+      ip4addr_aton(config.dns, ip_2_ip4(&dnsIp));
+      dns_setserver(0, &dnsIp);
+      DPRINTF("DNS1: %s\n", ipaddr_ntoa(&dnsIp));
+      if (dns2 != NULL) {
+        ip4addr_aton(dns2, ip_2_ip4(&dnsIp));
+        dns_setserver(1, &dnsIp);
+        DPRINTF("DNS2: %s\n", ipaddr_ntoa(&dnsIp));
       }
     }
   static_ip_done:;
@@ -945,6 +768,10 @@ wifi_sta_conn_status_t network_wifiConnStatus(
       case CYW43_LINK_UP: {
         connectionStatus = CONNECTED_WIFI_IP;
         snprintf(connectionStatusStr, sizeof(connectionStatusStr), "LINK UP");
+        // With a static address nothing calls the status callback when the
+        // link comes up. (Booster's fix.)
+        ip_addr_set(&currentIp,
+                    netif_ip_addr4(&cyw43_state.netif[CYW43_ITF_STA]));
         network_updateCurrentNetworkInfoRadio();
         break;
       }

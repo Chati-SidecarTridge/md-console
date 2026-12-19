@@ -144,7 +144,9 @@ target_sources(${PROJECT_NAME} PRIVATE
         ikbd.c
         ikbd_demux.c
         network.c
+        network_parse.c
         httpc/httpc.c
+        httphdr.c
         hw_config.c
         palette.c
         reset.c
@@ -152,6 +154,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         sdcard.c
         select.c
         st_session.c
+        urlparse.c
         settings/settings.c)
 
 # Create map/bin/hex/uf2 files

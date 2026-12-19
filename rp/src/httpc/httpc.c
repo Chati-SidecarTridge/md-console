@@ -37,6 +37,8 @@ static err_t internal_header_fn(httpc_state_t *connection, void *arg,
                                 u32_t content_len) {
   assert(arg);
   HTTPC_REQUEST_T *req = (HTTPC_REQUEST_T *)arg;
+  HTTP_DEBUG("header %p pbuf %p len %u content_len %u\n", arg, hdr, hdr_len,
+             content_len);
   if (req->headers_fn) {
     return req->headers_fn(connection, req->callback_arg, hdr, hdr_len,
                            content_len);
@@ -50,6 +52,12 @@ static err_t internal_recv_fn(void *arg, struct altcp_pcb *conn, struct pbuf *p,
   HTTPC_REQUEST_T *req = (HTTPC_REQUEST_T *)arg;
   if (req->recv_fn) {
     return req->recv_fn(req->callback_arg, conn, p, err);
+  }
+  // Nobody wants the data: acknowledge and free it, or the pbufs leak and
+  // the receive window closes.
+  if (p != NULL) {
+    altcp_recved(conn, p->tot_len);
+    pbuf_free(p);
   }
   return ERR_OK;
 }
@@ -136,7 +144,7 @@ int http_client_request_async(async_context_t *context, HTTPC_REQUEST_T *req) {
     req->settings.altcp_allocator = NULL;
   }
 #endif
-#endif
+#endif  // APP_DOWNLOAD_HTTPS
 
   req->complete = false;
   req->settings.headers_done_fn = req->headers_fn ? internal_header_fn : NULL;
@@ -166,7 +174,7 @@ int http_client_request_sync(async_context_t *context, HTTPC_REQUEST_T *req) {
   }
   while (!req->complete) {
     async_context_poll(context);
-    async_context_wait_for_work_ms(context, 1000);
+    async_context_wait_for_work_ms(context, 10);
   }
   return req->result;
 }

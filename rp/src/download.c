@@ -10,6 +10,9 @@
 
 #include <strings.h>
 
+#include "httphdr.h"
+#include "urlparse.h"
+
 // Download
 static FIL file;
 static download_status_t downloadStatus = DOWNLOAD_STATUS_IDLE;
@@ -104,52 +107,17 @@ static void writePendingChunk(void) {
   }
 }
 
-// Parses a URL into its components. Returns DOWNLOAD_OK, or the reason it
-// cannot be used: a part that does not fit is refused, never cut short.
+// Parses a URL into its components with Booster's urlparse. Returns
+// DOWNLOAD_OK, or the reason it cannot be used: a URL or a part that does not
+// fit is refused, never cut short.
 static download_err_t parseUrl(const char *url,
                                download_url_components_t *components) {
-  memset(components, 0, sizeof(download_url_components_t));
   if (strlen(url) >= DOWNLOAD_URL_SIZE) {
     return DOWNLOAD_URLTOOLONG_ERROR;
   }
-
-  // Find the protocol separator "://"
-  const char *protocolEnd = strstr(url, "://");
-  if (!protocolEnd) {
+  if (urlparse_parse(url, components) != 0) {
+    memset(components, 0, sizeof(*components));
     return DOWNLOAD_CANNOTPARSEURL_ERROR;
-  }
-
-  size_t protocolLen = protocolEnd - url;
-  if (protocolLen >= sizeof(components->protocol)) {
-    return DOWNLOAD_CANNOTPARSEURL_ERROR;
-  }
-  memcpy(components->protocol, url, protocolLen);
-
-  // The host, with an optional ":port", runs from "://" to the first slash,
-  // which starts the URI.
-  const char *hostStart = protocolEnd + 3;
-  const char *uriStart = strchr(hostStart, '/');
-  size_t hostLen =
-      uriStart ? (size_t)(uriStart - hostStart) : strlen(hostStart);
-  if (hostLen == 0) {
-    return DOWNLOAD_CANNOTPARSEURL_ERROR;
-  }
-  if (hostLen >= sizeof(components->host)) {
-    return DOWNLOAD_URLTOOLONG_ERROR;
-  }
-  memcpy(components->host, hostStart, hostLen);
-  snprintf(components->uri, sizeof(components->uri), "%s",
-           uriStart ? uriStart : "/");
-
-  char *portSep = strchr(components->host, ':');
-  if (portSep != NULL) {
-    char *end = NULL;
-    unsigned long port = strtoul(portSep + 1, &end, DEC_BASE);
-    if (end == portSep + 1 || *end != '\0' || port == 0 || port > UINT16_MAX) {
-      return DOWNLOAD_CANNOTPARSEURL_ERROR;
-    }
-    components->port = (uint16_t)port;
-    *portSep = '\0';
   }
   return DOWNLOAD_OK;
 }
@@ -168,37 +136,6 @@ static void filenameFromUri(const char *uri, download_file_t *file) {
   if (file->filename[0] == '\0') {
     snprintf(file->filename, sizeof(file->filename), "default.bin");
   }
-}
-
-// Find a header (case-insensitive name at the start of a line) in a block of
-// response headers and copy its value into out. False if absent or empty;
-// *tooLong is set when it is present but longer than out.
-static bool findHeaderValue(const char *headers, const char *name, char *out,
-                            size_t outLen, bool *tooLong) {
-  size_t nameLen = strlen(name);
-  const char *line = headers;
-  *tooLong = false;
-  while (line != NULL && *line != '\0') {
-    if (strncasecmp(line, name, nameLen) == 0) {
-      const char *value = line + nameLen;
-      while (*value == ' ' || *value == '\t') {
-        value++;
-      }
-      size_t len = strcspn(value, "\r\n");
-      if (len >= outLen) {
-        *tooLong = true;
-        return false;
-      }
-      memcpy(out, value, len);
-      out[len] = '\0';
-      return len > 0;
-    }
-    line = strstr(line, "\r\n");
-    if (line != NULL) {
-      line += 2;
-    }
-  }
-  return false;
 }
 
 // Resolve a Location value against the request that produced it: an absolute
@@ -288,29 +225,37 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
 
   if (httpStatus == 301 || httpStatus == 302 || httpStatus == 303 ||
       httpStatus == 307 || httpStatus == 308) {
-    bool tooLong = false;
     if (redirectHops >= DOWNLOAD_MAX_REDIRECTS) {
       DPRINTF("More than %d redirects\n", DOWNLOAD_MAX_REDIRECTS);
       downloadError = DOWNLOAD_TOOMANYREDIRECTS_ERROR;
-    } else if (findHeaderValue(headerData, "Location:", location,
-                               sizeof(location), &tooLong) &&
+    } else if (httphdr_find(headerData, "Location:", location,
+                            sizeof(location)) &&
                resolveRedirectUrl(location, nextUrl, sizeof(nextUrl))) {
       DPRINTF("HTTP %d redirect to: %s\n", httpStatus, nextUrl);
       redirectPending = true;
       downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
     } else {
+      // Absent, empty, or longer than DOWNLOAD_URL_SIZE.
       DPRINTF("HTTP %d without a usable Location\n", httpStatus);
-      downloadError =
-          tooLong ? DOWNLOAD_URLTOOLONG_ERROR : DOWNLOAD_HTTPSTATUS_ERROR;
+      downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
     }
     free(headerData);
     return redirectPending ? ERR_OK : ERR_ABRT;
   }
 
-  free(headerData);
   if (httpStatus < 200 || httpStatus >= 300) {
+    free(headerData);
     DPRINTF("HTTP status %d: aborting before the body\n", httpStatus);
     downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
+    return ERR_ABRT;
+  }
+  // lwIP's client does not undo chunked framing, which would be written into
+  // the file as if it were data. (Booster's fix.)
+  bool chunked = httphdr_is_chunked(headerData);
+  free(headerData);
+  if (chunked) {
+    DPRINTF("Chunked transfer refused\n");
+    downloadError = DOWNLOAD_CHUNKED_ERROR;
     return ERR_ABRT;
   }
   downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;

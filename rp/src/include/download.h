@@ -20,6 +20,7 @@
 #include "httpc/httpc.h"
 #include "memfunc.h"
 #include "network.h"
+#include "urlparse.h"
 
 #define DOWNLOAD_BUFFLINE_SIZE 256
 #define DOWNLOAD_FILENAME_SIZE 64
@@ -84,15 +85,12 @@ typedef enum {
   DOWNLOAD_HTTPSTATUS_ERROR,  // not 2xx: download_getHttpStatus() says which
   DOWNLOAD_TOOMANYREDIRECTS_ERROR,  // past DOWNLOAD_MAX_REDIRECTS
   DOWNLOAD_TIMEOUT_ERROR,           // nothing received for lwIP's 15 s
-  DOWNLOAD_TRANSFER_ERROR  // DNS, connection, length mismatch or write failure
+  DOWNLOAD_TRANSFER_ERROR,  // DNS, connection, length mismatch or write failure
+  DOWNLOAD_CHUNKED_ERROR    // a chunked body, which would be saved framed
 } download_err_t;
 
-typedef struct {
-  char protocol[DOWNLOAD_PROTOCOL_SIZE];
-  char host[DOWNLOAD_HOSTNAME_SIZE];
-  uint16_t port;  // 0: the scheme's default
-  char uri[DOWNLOAD_URL_SIZE];
-} download_url_components_t;
+// A URL's parts, from Booster's urlparse (port 0: the scheme's default).
+typedef url_components_t download_url_components_t;
 
 typedef struct {
   char filename[DOWNLOAD_FILENAME_SIZE];

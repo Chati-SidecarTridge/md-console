@@ -12,9 +12,12 @@
 
 #include "pico/async_context.h"
 
-// APP_DOWNLOAD_HTTPS comes from rp/src/CMakeLists.txt, for every source file of
-// the firmware. A file built with another value would lay HTTPC_REQUEST_T out
-// differently from the rest.
+// Booster's client, which links TLS in always: one build serves http:// and
+// https://, chosen per request from the URL's scheme. md-console builds it so
+// with APP_DOWNLOAD_HTTPS=1 (rp/src/CMakeLists.txt); with 0 it is HTTP only,
+// no mbedTLS, and an https:// URL is refused, until there is the RAM for TLS.
+// The value comes from CMakeLists.txt for every source file: a file built
+// with another would lay HTTPC_REQUEST_T out differently from the rest.
 #ifndef APP_DOWNLOAD_HTTPS
 #error "APP_DOWNLOAD_HTTPS is not defined: it comes from rp/src/CMakeLists.txt"
 #endif
@@ -30,7 +33,6 @@
 #endif                      // MBEDTLS_DEBUG_C
 #include "mbedtls/check_config.h"
 #endif
-
 #include "include/debug.h"
 #include "lwip/apps/http_client.h"
 
@@ -55,10 +57,6 @@
 #endif
 
 #define PICOHTTPS_MBEDTLS_DEBUG_LEVEL 4
-
-#define PICOHTTPS_CA_ROOT_CERT                     \
-  {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, \
-   0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f}
 
 /*! \brief Parameters used to make HTTP request
  *  \ingroup pico_lwip
@@ -156,8 +154,7 @@ int http_client_request_sync(struct async_context *context,
                              HTTPC_REQUEST_T *req);
 
 /*! \brief A http header callback that can be passed to \em http_client_init or
- * \em http_client_init_secure
- *  \ingroup pico_http_client
+ * \em http_client_init_secure \ingroup pico_http_client
  *
  * An implementation of the http header callback which just prints headers to
  * stdout
@@ -174,8 +171,7 @@ err_t http_client_header_print_fn(httpc_state_t *connection, void *arg,
                                   u32_t content_len);
 
 /*! \brief A http recv callback that can be passed to http_client_init or
- * http_client_init_secure
- *  \ingroup pico_http_client
+ * http_client_init_secure \ingroup pico_http_client
  *
  * An implementation of the http recv callback which just prints the http body
  * to stdout

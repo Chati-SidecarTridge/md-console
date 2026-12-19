@@ -12,6 +12,7 @@
 #include "constants.h"
 #include "debug.h"
 #include "gconfig.h"
+#include "network_parse.h" /* MAX_SSID_LENGTH, MAX_PASSWORD_LENGTH */
 #include "settings.h"
 
 #ifdef BLINK_H
@@ -53,11 +54,7 @@
 
 #define NETWORK_MAC_SIZE 6
 
-#define MAX_SSID_LENGTH \
-  36  // SSID can have up to 32 characters + null terminator + padding
 #define MAX_BSSID_LENGTH 20
-#define MAX_PASSWORD_LENGTH \
-  68  // Password can have up to 64 characters + null terminator + padding
 #define WIFI_AP_NETMASK "255.255.255.0"
 #define WIFI_AP_GATEWAY "192.168.4.1"
 #define WIFI_AP_SSID "SIDECART"
@@ -299,37 +296,8 @@ const char* network_getMcuArchStr();
  */
 const char* network_getMcuIdStr();
 
-/**
- * @brief Parses and cleans up an SSID string.
- *
- * This function processes the input SSID and ensures it meets the required
- * standard: it is truncated to MAX_SSID_LENGTH if it exceeds the maximum length
- * and cleaned up if it does not comply with the standard format.
- *
- * @param ssid    Pointer to the input null-terminated SSID string.
- * @param outSSID Pointer to the output character array where the parsed and
- * cleaned SSID is stored. The caller is responsible for ensuring this buffer is
- * sufficiently allocated.
- *
- * @return true if the SSID is valid after parsing and cleaning, false
- * otherwise.
- */
-bool network_parseSSID(const char* ssid, char* outSSID);
-
-/**
- * @brief Parses and cleans up a WiFi network password according to the IEEE
- * 802.11 standard.
- *
- * This function processes the provided password string by truncating it if it
- * exceeds WIFI_AP_PASS_MAX_LENGTH. The cleaned and possibly truncated password
- * is stored in outPassword.
- *
- * @param password The original WiFi network password string.
- * @param outPassword The buffer where the cleaned up password is written.
- * @return true if the password is valid, false otherwise.
- */
-bool network_parsePassword(const char* password, char* outPassword);
-
+// network_parseSSID(), network_parsePassword() and the static TCP/IP
+// checks are Booster's, in network_parse.h (SDK-free, host-tested).
 /**
  * @brief Returns a human-readable string for the WiFi station connection
  * process status.

@@ -24,11 +24,13 @@ Failures for one file, by a prefix on its path (any served path):
   /_drop/<path>       the connection closed halfway through the body
   /_slow/<path>       the file at 4 KB/s, whatever --kbps says
   /_redirect/<path>   302 to /<path> (a host-relative Location)
+  /_chunked/<path>    the file with Transfer-Encoding: chunked (a client that saves the body
+                      as it comes must refuse it, or the framing ends up in the file)
   /_direct/<path>     the file as it is, whatever the fail knob says
 
   /_knobs?latency=250&kbps=150&first_byte=0&drop=0.1   change the knobs (any of them); answers them
   /_knobs?fail=404     every request without a prefix fails as that prefix would (404, 500,
-                       html200, truncated, stall, drop, slow, redirect: a redirect goes to
+                       html200, truncated, stall, drop, slow, chunked, redirect: a redirect goes to
                        /_direct/<path>); fail= (empty) ends it. For a client whose paths are fixed.
   /_knobs                                              answers the knobs as they are
 
@@ -58,7 +60,7 @@ REPO = HERE.parent.parent
 LOG = HERE / "logs" / "content_server.log"
 CERT_DIR = HERE / "builds" / "content-server-cert"
 FAILURES = ("_404", "_500", "_html200", "_truncated", "_stall", "_drop", "_slow", "_redirect",
-            "_direct")
+            "_chunked", "_direct")
 HTML_ERROR = (b"<!DOCTYPE html><html><head><title>Sign in</title></head>"
               b"<body><h1>Please sign in to the network</h1></body></html>\n")
 LOG_LOCK = threading.Lock()
@@ -175,6 +177,17 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
             if failure == "_html200":
                 return self.plain(200, HTML_ERROR, "text/html", started)
             data = file.read_bytes()
+            if failure == "_chunked":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for i in range(0, len(data), 512):
+                    piece = data[i:i + 512]
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+                self.wfile.write(b"0\r\n\r\n")
+                return self.log(200, len(data), started)
             self.headers_only(200, len(data), "application/octet-stream")
             if failure == "_stall":
                 self.wfile.write(data[:min(len(data), 512)]); self.wfile.flush()

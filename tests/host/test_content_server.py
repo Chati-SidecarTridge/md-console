@@ -116,6 +116,11 @@ class ContentServer(unittest.TestCase):
         self.assertEqual((status, body, h["Location"]), (302, b"", "/console/INDEX/B.IDX"))
         self.assertEqual(self.get(h["Location"])[1], DATA)
 
+    def test_chunked(self):
+        h = {}
+        status, body, _ = self.get("/_chunked/console/INDEX/B.IDX", headers=h)
+        self.assertEqual((status, body, h["Transfer-Encoding"]), (200, DATA, "chunked"))
+
     def test_fail_knob(self):
         # every plain path fails as its prefix would, for a client whose paths are fixed
         self.get("/_knobs?fail=404")
