@@ -409,8 +409,8 @@ def idx_record(g) -> bytes:
            + struct.pack("<HBBI", g["year"], g["disks"], g["flags"], g["menu_id"])
            + struct.pack("<BBBBI", g.get("verdict_st", 0), g.get("verdict_ste", 0), g.get("min_ram", 0),
                          g.get("menu_entry", 0), g.get("set_id", 0))
-           + struct.pack("<5I", *(g.get(k, 0) for k in ("crc_pic", "crc_ply", "crc_til", "crc_txt", "crc_mnu")))
-           + b"\0" * 4)
+           + struct.pack("<6I", *(g.get(k, 0) for k in ("crc_pic", "crc_ply", "crc_til", "crc_txt", "crc_mnu",
+                                                         "crc_set"))))
     assert len(rec) == IDX_RECORD
     return rec
 

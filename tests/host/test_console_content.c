@@ -99,6 +99,7 @@ int main(void) {
   CHECK_EQ(g.crc[CONSOLE_CRC_TIL], 0x05060708u);
   CHECK_EQ(g.crc[CONSOLE_CRC_TXT], 0x090A0B0Cu);
   CHECK_EQ(g.crc[CONSOLE_CRC_MNU], 0x0D0E0F10u);
+  CHECK_EQ(g.set_crc, 0x0F1E2D3Cu);
   CHECK(console_index_record('B', 1, &g));
   CHECK(strcmp(g.title, "Baal") == 0);
   CHECK_EQ(g.verdict_st, CONSOLE_VERDICT_FAILS);

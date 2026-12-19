@@ -96,7 +96,7 @@ Record, 128 bytes:
 | 112 | 4 | CRC-32 of `GAME/<xx>/<id>.TIL` |
 | 116 | 4 | CRC-32 of `GAME/<xx>/<id>.TXT` |
 | 120 | 4 | CRC-32 of `MENU/<xx>/<menu>.MNU` |
-| 124 | 4 | reserved, 0 |
+| 124 | 4 | CRC-32 of `DISK/<xx>/<set>.SET` (its size is 16 + 32 × the disks in the set) |
 
 Pictures and tiles have fixed sizes (below), so only their checksums are listed. A game is listed
 only when it plays on at least one of the two machines.
@@ -179,3 +179,5 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
 
 - The per-game folders are sharded by the id's first two hex digits (`GAME/<xx>/`, `MENU/<xx>/`,
   `DISK/<xx>/`). No file's contents changed.
+- The index record's last 4 bytes, reserved in version 1, carry the CRC-32 of the game's disk set
+  file, so every file the RP fetches is listed with its size and checksum.

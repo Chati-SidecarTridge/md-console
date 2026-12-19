@@ -136,6 +136,7 @@ bool console_index_record(char letter, unsigned k, console_game_t *out) {
   out->menu_entry = r[99];
   out->set_id = le32(r + 100);
   for (int i = 0; i < CONSOLE_CRCS; i++) out->crc[i] = le32(r + 104 + 4 * i);
+  out->set_crc = le32(r + 124);
   return true;
 }
 

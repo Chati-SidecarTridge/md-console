@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include "aconfig.h"
+#include "cart_shared.h"
+#include "constants.h"
 #include "console_cache.h"
 #include "console_content.h"
 #include "console_net.h"
@@ -39,7 +41,12 @@ static uint32_t s_letters; /* still to fetch, bit per letter */
 static bool s_tunes;
 static int s_letter = -1;  /* the one on its way, -1 none */
 
-static console_recency_t s_recency;
+/* The recency table lives in the cartridge window's free arena
+ * (cart_shared.h), RP-only memory: 3.6 KB the heap keeps. */
+_Static_assert(sizeof(console_recency_t) <= CART_RECENCY_SIZE,
+               "the recency table outgrew its place in the window");
+#define s_recency                                                            \
+  (*(console_recency_t *)((uint8_t *)__rom_in_ram_start__ + CART_RECENCY_OFFSET))
 static bool s_recency_due;
 static uint32_t s_saved_at;
 

@@ -30,6 +30,8 @@
 /* The checksums an index record carries, one per file of the game. */
 enum { CONSOLE_CRC_PIC, CONSOLE_CRC_PLY, CONSOLE_CRC_TIL, CONSOLE_CRC_TXT,
        CONSOLE_CRC_MNU, CONSOLE_CRCS };
+/* Not a game file of its own, so not in the invalidation set: the disk
+ * set's file checksum (record offset 124). */
 
 /* A picture: 320x200 at 4 bits a pixel, the left pixel in the high nibble. */
 #define CONSOLE_PIC_W 320
@@ -64,6 +66,7 @@ typedef struct {
   uint8_t menu_entry; /* 1-based entry on the crackers' menu, 0 unknown */
   uint32_t set_id;    /* DISK/<xx>/<set>.SET */
   uint32_t crc[CONSOLE_CRCS];
+  uint32_t set_crc; /* DISK/<xx>/<set>.SET's CRC-32 */
 } console_game_t;
 
 /* CATALOG.BIN: the publication's serial and what each letter's index and
