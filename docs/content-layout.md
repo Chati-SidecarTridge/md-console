@@ -1,6 +1,6 @@
 # md-console's published content layout
 
-**Version 3.** This is the contract between the export, which lives in
+**Version 4.** This is the contract between the export, which lives in
 colections-adaptation-multidevice and publishes the content, and md-console's RP, which reads it.
 Both follow this file; a change to it is a change to both.
 
@@ -56,7 +56,7 @@ The one file the RP asks for at every start. If its serial is the card's, nothin
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | `"MDCC"` |
-| 4 | 2 | version, 1 |
+| 4 | 2 | the layout's version, 4 (the RP reads only the version it was built for, and leaves the card's content as it is when the host publishes another) |
 | 6 | 2 | 27, the number of letter entries |
 | 8 | 4 | serial: grows by one with every publication |
 | 12 | 4 | the publication's date, seconds since 1970 (UTC) |
@@ -81,7 +81,8 @@ Record, 128 bytes:
 | 0 | 4 | game id, stable across publications (assigned by the collection, never reused) |
 | 4 | 40 | title |
 | 44 | 24 | publisher |
-| 68 | 20 | the crackers' disk, as the menu shows it ("Automation 453") |
+| 68 | 19 | the crackers' disk, as the menu shows it ("Automation 453") |
+| 87 | 1 | the disk of the set the game is on, 1-based (the crackers' menu asks for it) |
 | 88 | 2 | year, 0 when unknown |
 | 90 | 1 | disks in the set |
 | 91 | 1 | flags: 1 plays on the ST, 2 plays on the STE, 4 patched for the Multi-device, 8 has a title screen, 16 has a play screen, 32 has a crackers' menu screen, 64 has a description |
@@ -149,7 +150,7 @@ Header, 16 bytes: `"MDCS"`, u16 version 1, u8 disks (1..9), 9 bytes 0. Then per 
 | --- | --- | --- |
 | 0 | 4 | size in bytes |
 | 4 | 4 | CRC-32 |
-| 8 | 20 | the disk's label ("Automation 453 A") |
+| 8 | 20 | the disk's label ("Automation 453 A"), unique in the publication: two disks the database names alike get a suffix, " (2)" and on, in the order of their SHA-256 |
 | 28 | 1 | 1 when the game writes to it (saves, high scores), else 0 |
 | 29 | 3 | reserved, 0 |
 
@@ -186,6 +187,14 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
    stay small: 2,152 games × 128 bytes is 275 KB in all.
 4. **The crackers' menu entry and the least RAM** (record offsets 99 and 98) are 0 until the
    collection records them.
+
+## Changed in version 4
+
+- Record offset 87 is the disk of the set the game is on (125 games sit on a set's second disk or
+  later), and the crackers' disk name before it is 19 characters.
+- `CATALOG.BIN`'s version is the layout's version, so the RP can tell layouts apart.
+- Disk labels are unique: two disks named alike (`069.ST` and `069.st`) read "Superior 69" and
+  "Superior 69 (2)".
 
 ## Changed in version 3
 
