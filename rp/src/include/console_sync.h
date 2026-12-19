@@ -37,8 +37,16 @@ typedef struct {
   char path[CONSOLE_WANT_PATH];
 } console_arrival_t;
 
-/* Loads RECENT.BIN and reads the margin. Call once, after the card. */
-void console_sync_init(void);
+/* Loads RECENT.BIN and reads the margin. Call once, after the card;
+ * without one (`card` false) it fetches nothing: there is nowhere to put it. */
+void console_sync_init(bool card);
+
+/* True while the card has less than the margin free and nothing is left to
+ * remove: downloads then fail, and the screen says the card is full. */
+bool console_sync_card_full(void);
+
+/* True when the file at `path` failed lately and waits for its retry. */
+bool console_sync_failed(const char *path, uint32_t now_ms);
 
 /* The letter in view (0..26): its index comes first, then the nearest. */
 void console_sync_focus(int letter);

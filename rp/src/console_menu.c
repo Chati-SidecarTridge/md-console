@@ -354,7 +354,10 @@ static tile_slot_t *tile_for(int k) {
   return slot->missing ? NULL : slot;
 }
 
-void console_menu_init(void) {
+static bool s_no_card;
+
+void console_menu_init(bool card) {
+  s_no_card = !card;
   console_input_init(&s_input);
   /* The keyboard works in every mode; both ports as joysticks, so a stick
    * in either one drives the menu. */
@@ -648,7 +651,9 @@ static void draw_rail(void) {
 /* Where the focus is in its letter: a count, and a bar with its place. */
 static void draw_position(void) {
   char text[24];
-  if (s_li == READY_ROW) {
+  if (s_no_card) {
+    snprintf(text, sizeof text, "No SD card");
+  } else if (s_li == READY_ROW) {
     snprintf(text, sizeof text, "%d of %d ready", s_count ? s_focus + 1 : 0, s_count);
   } else if (s_counts[s_li] < 0) {
     snprintf(text, sizeof text, "%s",
@@ -735,6 +740,20 @@ static void leave_preview(void) {
   show_game(s_focus);
 }
 
+static void disk_path(char *out, int i);
+
+/* The preview's disk set or one of its disks failed lately. */
+static bool preview_failed(uint32_t now) {
+  char path[CONSOLE_WANT_PATH];
+  game_path(path, "DISK", s_shown.set_id, "SET");
+  if (console_sync_failed(path, now)) return true;
+  for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
+    disk_path(path, i);
+    if (!s_disk_here[i] && console_sync_failed(path, now)) return true;
+  }
+  return false;
+}
+
 /* Every disk of the set on the card. */
 static bool disks_here(uint32_t now) {
   (void)now;
@@ -765,6 +784,16 @@ static void draw_action_bar(uint32_t now) {
   int end = x0 + w;
   if (s_shown.set_crc == 0) {
     snprintf(label, sizeof label, "No disks for this game");
+    end = x0;
+  } else if (!disks_here(now) && console_sync_card_full()) {
+    snprintf(label, sizeof label, "The card is full");
+    end = x0;
+  } else if (!disks_here(now) && console_net_state() != CONSOLE_NET_UP &&
+             console_net_state() != CONSOLE_NET_JOINING) {
+    snprintf(label, sizeof label, "The disks need Wi-Fi");
+    end = x0;
+  } else if (!disks_here(now) && preview_failed(now)) {
+    snprintf(label, sizeof label, "Download failed: retrying");
     end = x0;
   } else if (!disks_here(now)) {
     /* The bytes on the card, the disk on its way as it arrives. */
@@ -871,7 +900,9 @@ static void draw(void) {
    * up. */
   const char *credit = console_sound_credit();
   const char *net = console_net_status();
-  if (!net) net = console_sync_status();
+  const char *card = console_sync_status();
+  if (card && (s_no_card || console_sync_card_full())) credit = NULL; /* the card first */
+  if (!net || s_no_card || console_sync_card_full()) net = card ? card : net;
   if (credit || net) {
     char line[64], text[80];
     if (credit) {

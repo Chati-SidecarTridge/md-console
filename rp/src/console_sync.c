@@ -74,6 +74,8 @@ static uint64_t s_free;    /* the card's free bytes, as counted */
 static bool s_free_known;
 static uint64_t s_margin;
 static console_evict_t s_evict;
+static bool s_card_full;   /* below the margin with nothing left to remove */
+static bool s_no_card;     /* no card: nothing is fetched */
 static int s_walk = -1;    /* the removal walk's next shard (0..767), -1 idle */
 
 static void path_of(const char *name, char *path) {
@@ -114,8 +116,13 @@ void console_sync_played(uint32_t id) {
   s_recency_due = true;
 }
 
-void console_sync_init(void) {
+void console_sync_init(bool card) {
   uint8_t e[8];
+  s_no_card = !card;
+  if (s_no_card) {
+    DPRINTF("sync: no card, nothing to fetch\n");
+    return;
+  }
   char path[CONSOLE_PATH_MAX];
   path_of("RECENT.BIN", path);
   FIL f;
@@ -252,7 +259,13 @@ static void removal_step(void) {
   memset(s_present, 0, sizeof s_present); /* some of them are gone */
   DPRINTF("sync: removed %u old files, %lu MB free\n", (unsigned)s_evict.count,
           (unsigned long)(s_free >> 20));
-  if (s_evict.count == 0) s_free = s_margin; /* nothing left to remove */
+  if (s_evict.count == 0) { /* nothing left to remove: the card is full */
+    if (!s_card_full) DPRINTF("sync: the card is full\n");
+    s_card_full = true;
+    s_free = s_margin;
+  } else {
+    s_card_full = false;
+  }
 }
 
 /* ---- The catalogue's update ---- */
@@ -529,6 +542,7 @@ static void next_download(uint32_t now) {
 
 bool console_sync_poll(uint32_t now, console_arrival_t *out) {
   bool arrived = false;
+  if (s_no_card) return false;
   if (s_get != GET_NONE) {
     console_fetch_t r = console_net_fetch_result();
     if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) arrived = finished(now, r, out);
@@ -560,11 +574,21 @@ void console_sync_drop(const char *prefix) {
 
 const char *console_sync_fetching(void) { return s_get == GET_WANT ? s_want.path : ""; }
 
+bool console_sync_card_full(void) { return s_card_full; }
+
+bool console_sync_failed(const char *path, uint32_t now) {
+  console_want_t w;
+  snprintf(w.path, sizeof w.path, "%s", path);
+  return failed_lately(&w, now);
+}
+
 bool console_sync_busy(void) {
   return s_state != SYNC_DONE && s_state != SYNC_WAIT && s_state != SYNC_OUTDATED;
 }
 
 const char *console_sync_status(void) {
+  if (s_no_card) return "No SD card: insert one and restart";
+  if (s_card_full) return "The card is full: free some space";
   return s_state == SYNC_OUTDATED ? "Update md-console for new games" : NULL;
 }
 
