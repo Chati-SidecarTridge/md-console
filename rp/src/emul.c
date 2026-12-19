@@ -25,6 +25,7 @@
 #include "commemul.h"
 #include "debug.h"
 #include "console_content.h"
+#include "console_launch.h"
 #include "console_menu.h"
 #include "console_net.h"
 #include "console_sync.h"
@@ -51,6 +52,13 @@
  * sleep_ms / sleep_until call here. */
 
 void emul_start() {
+  console_launch_t launch;
+  if (console_launch_take(&launch)) {
+    DPRINTF("launch: game %08lX of %c, disk set %08lX\n",
+            (unsigned long)launch.game_id, launch.letter,
+            (unsigned long)launch.set_id);
+    console_launch_run(&launch); /* the game's floppy, not the menu */
+  }
   // RP2040 RAM is undefined at power-on; firmware.py only emits the
   // bytes up to the last non-zero in BOOT.BIN (padded to 64 KB), so
   // without an explicit erase the framebuffer region at $FA8300+ would

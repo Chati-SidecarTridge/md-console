@@ -62,19 +62,32 @@ main.o: prepare
 userfw.o: prepare
 	$(VASM) $(VASMFLAGS) $(SOURCES_DIR)/userfw.s -o $(BUILD_DIR)/userfw.o
 
+# The launch image (src/launch/: the Drives Emulator's floppy behind
+# launch.s), the cartridge a game boots from.
+launch.o: prepare
+	$(VASM) $(VASMFLAGS) $(SOURCES_DIR)/launch/launch.s -o $(BUILD_DIR)/launch.o
+
+floppy.o: prepare
+	$(VASM) $(VASMFLAGS) $(SOURCES_DIR)/launch/floppy.s -o $(BUILD_DIR)/floppy.o
+
+.PHONY: launch
+launch: launch.o floppy.o
+	$(VLINK) $(BUILD_DIR)/launch.o $(BUILD_DIR)/floppy.o -brawbin1 -T $(SOURCES_DIR)/launch/launch.ld -o $(BUILD_DIR)/LAUNCH.BIN
+
 # (fbdrv.s used to be a separate object built here; its body is now
 # the FBDRV_INLINE macro in userfw.s, so there is no standalone file
 # or linker section any more.)
 
 .PHONY: build
-build: main.o userfw.o
-	$(VLINK) $(addprefix $(BUILD_DIR)/,$^) $(VLINKFLAGS) -o $(BUILD_DIR)/$(BIN)
+build: main.o userfw.o launch
+	$(VLINK) $(BUILD_DIR)/main.o $(BUILD_DIR)/userfw.o $(VLINKFLAGS) -o $(BUILD_DIR)/$(BIN)
 
 
 .PHONY: dist
 dist: build
 	mkdir -p $(DIST_DIR)
 	cp $(BUILD_DIR)/$(BIN) $(DIST_DIR) 	
+	cp $(BUILD_DIR)/LAUNCH.BIN $(DIST_DIR)
 
 .PHONY: clean
 clean:

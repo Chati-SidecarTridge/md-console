@@ -1,11 +1,11 @@
 # The preview over the sample (run with --sd build/sample and the content
 # server on port 8080, whose copy holds the games' disk sets): fire on a tile
-# opens it, the action bar fills while its disks download, Fire plays once
-# they are all on the card, left and right step through the shots, up goes
-# back with the focus kept. Run it with --realtime: the RP's clock is the
-# emulation's, which fast-forward runs ahead of the script's. (Fire before the
-# disks are there, "FIRE not ready", depends on the server's speed: slow it
-# with /_knobs?kbps=60 to see it.)
+# opens it, the action bar fills while its disks download, left and right
+# step through the shots, up goes back with the focus kept. Fire on play
+# launches the game (launch.exp). Run it with --realtime: the RP's clock is
+# the emulation's, which fast-forward runs ahead of the script's. (Fire before
+# the disks are there, "FIRE not ready", depends on the server's speed: slow
+# it with /_knobs?kbps=60 to see it.)
 expect hello ST hello #1: machine
 expect session menu: new ST session
 sleep 1
@@ -19,8 +19,6 @@ shot getting
 expect ready menu: disks of B17 Flying Fortress Microprose here
 sleep 1
 shot ready
-key space
-expect play menu: PLAY B17
 key right
 expect one-shot menu: RIGHT in the preview, shot 1 of 1
 key up

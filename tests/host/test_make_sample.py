@@ -212,7 +212,7 @@ class Layout(unittest.TestCase):
         g = {"id": 1, "title": "T", "publisher": "", "group": "G", "disk": "G/D.st", "year": 0,
              "disks": 1, "flags": 2, "menu_id": 0}
         self.assertEqual(len(ms.idx_bytes("T", [g, g])), 16 + 2 * 128)
-        self.assertEqual(len(ms.txt_bytes(["one"])), 158)
+        self.assertEqual(len(ms.txt_bytes(["one"])), 358)
         self.assertEqual(len(ms.set_bytes([(b"x", "A", False)] * 3)), 16 + 3 * 32)
         self.assertEqual(len(ms.tunes_idx_bytes([])), 16)
         idx = {letter: ms.idx_bytes(letter, []) for letter in ms.LETTERS}
@@ -227,6 +227,13 @@ class Layout(unittest.TestCase):
             ms.txt_bytes([])
         with self.assertRaises(ValueError):
             ms.txt_bytes(["x" * 51])
+        # Steps only, and both: the counts in the header, the steps after 3 lines.
+        data = ms.txt_bytes([], ["Press 1."])
+        self.assertEqual(data[4:8], bytes([2, 0, 0, 1]))
+        self.assertEqual(data[8 + 150:8 + 158], b"Press 1.")
+        self.assertEqual(len(ms.wrap_steps("word " * 60)), 4)
+        with self.assertRaises(ValueError):
+            ms.txt_bytes(["a"], ["s"] * 5)
 
     def test_set_limits(self):
         with self.assertRaises(ValueError):

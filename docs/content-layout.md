@@ -1,6 +1,6 @@
 # md-console's published content layout
 
-**Version 4.** This is the contract between the export, which lives in
+**Version 5.** This is the contract between the export, which lives in
 colections-adaptation-multidevice and publishes the content, and md-console's RP, which reads it.
 Both follow this file; a change to it is a change to both.
 
@@ -35,7 +35,7 @@ console/
   TILE/<L>/<nn>.TIL      a page of the letter's tiles: 8 games of its index, in order
   GAME/<xx>/<id>.PIC     a game's title screen
   GAME/<xx>/<id>.PLY     a play screen (when there is one)
-  GAME/<xx>/<id>.TXT     the description, pre-wrapped (when there is one)
+  GAME/<xx>/<id>.TXT     the description and the crackers' menu steps, pre-wrapped (when there are any)
   MENU/<xx>/<menu>.MNU   a crackers' menu screen, shared by the games on that disk
   DISK/<xx>/<set>.SET    a disk set: its disks, their order, sizes and checksums
   DISK/<xx>/<set>.D01 .. the set's disks, raw .st images, as the collection tested them
@@ -85,7 +85,7 @@ Record, 128 bytes:
 | 87 | 1 | the disk of the set the game is on, 1-based (the crackers' menu asks for it) |
 | 88 | 2 | year, 0 when unknown |
 | 90 | 1 | disks in the set |
-| 91 | 1 | flags: 1 plays on the ST, 2 plays on the STE, 4 patched for the Multi-device, 8 has a title screen, 16 has a play screen, 32 has a crackers' menu screen, 64 has a description |
+| 91 | 1 | flags: 1 plays on the ST, 2 plays on the STE, 4 patched for the Multi-device, 8 has a title screen, 16 has a play screen, 32 has a crackers' menu screen, 64 has a description, 128 has the crackers' menu steps (64 or 128: the game has a `.TXT`) |
 | 92 | 4 | menu id (`MENU/<xx>/<menu>.MNU`), 0 when none |
 | 96 | 1 | verdict on the ST (TOS 1.04): 0 untested, 1 works, 2 works patched, 3 fails |
 | 97 | 1 | verdict on the STE (TOS 1.62), same values |
@@ -135,9 +135,15 @@ the whole catalogue) and every row needs them, so the RP keeps them.
 
 ## GAME/&lt;xx&gt;/&lt;id&gt;.TXT
 
-158 bytes. `"MDCD"`, u16 version 1, u8 lines (1..3), 1 byte 0, then 3 lines of 50 characters, each
-NUL-padded. Lines are wrapped at word boundaries for the menu's 6×8 font: 50 characters fill the
-304 pixels the preview gives them.
+358 bytes. `"MDCD"`, u16 version 2, u8 description lines (0..3), u8 step lines (0..4), then 3
+description lines and 4 step lines, 50 characters each, NUL-padded (at least one line in all).
+Lines are wrapped at word boundaries for the menu's 6×8 font: 50 characters fill the 304 pixels
+the preview gives them.
+
+The steps are what the player does on the crackers' menu once the game's disk has booted, in
+plain words: "Open MENU_011.PRG on the desktop, press 1, then N, then Space, then fire." The
+export writes them from the collection's test scripts (`src/menus/<GROUP>/<disk>.tsv`); md-console
+shows them on the launch screen and types nothing.
 
 ## DISK/&lt;xx&gt;/&lt;set&gt;.SET and its disks
 
@@ -187,6 +193,11 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
    stay small: 2,152 games × 128 bytes is 275 KB in all.
 4. **The crackers' menu entry and the least RAM** (record offsets 99 and 98) are 0 until the
    collection records them.
+
+## Changed in version 5
+
+- `GAME/<xx>/<id>.TXT` (version 2) holds the crackers' menu steps after the description: 358 bytes,
+  0..3 description lines and 0..4 step lines. Record flag 128: the game has steps.
 
 ## Changed in version 4
 

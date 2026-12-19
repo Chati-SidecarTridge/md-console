@@ -37,7 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 VERSION = 1
 IDX_VERSION = 2  # 128-byte records: verdicts, the disk set, the files' CRC-32
-LAYOUT_VERSION = 4  # docs/content-layout.md, in CATALOG.BIN
+LAYOUT_VERSION = 5  # docs/content-layout.md, in CATALOG.BIN
 IDX_RECORD = 128
 PIC_VERSION = 2  # the ground and quiet colours in the header
 LETTERS = ["0"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
@@ -456,16 +456,29 @@ def catalog_bytes(serial: int, date: int, indexes: dict, tunes_idx: bytes) -> by
     return out
 
 
-def txt_bytes(lines) -> bytes:
-    """A description: 1..3 lines of at most 50 characters, already wrapped for the 6x8 font."""
-    if not 1 <= len(lines) <= 3 or any(len(l) > 50 for l in lines):
-        raise ValueError("a description is 1..3 lines of at most 50 characters")
-    body = b"".join(ascii_text(l, 50) for l in list(lines) + [""] * (3 - len(lines)))
-    return b"MDCD" + struct.pack("<HBB", 1, len(lines), 0) + body
+def txt_bytes(lines, steps=()) -> bytes:
+    """A game's text: 0..3 description lines and 0..4 lines of the crackers' menu steps, at most
+    50 characters each, already wrapped for the 6x8 font; at least one line in all."""
+    lines, steps = list(lines), list(steps)
+    if (len(lines) > 3 or len(steps) > 4 or not lines + steps
+            or any(len(l) > 50 for l in lines + steps)):
+        raise ValueError("a text is 0..3 description and 0..4 step lines of at most 50 characters")
+    body = b"".join(ascii_text(l, 50) for l in lines + [""] * (3 - len(lines)))
+    body += b"".join(ascii_text(l, 50) for l in steps + [""] * (4 - len(steps)))
+    return b"MDCD" + struct.pack("<HBB", 2, len(lines), len(steps)) + body
 
 
 def wrap_description(text: str):
     """Words to at most 3 lines of 50 characters; what does not fit is dropped."""
+    return wrap_text(text, 3)
+
+
+def wrap_steps(text: str):
+    """The crackers' menu steps: words to at most 4 lines of 50 characters."""
+    return wrap_text(text, 4)
+
+
+def wrap_text(text: str, most: int):
     lines, line = [], ""
     for word in text.split():
         if len(line) + (1 if line else 0) + len(word) <= 50:
@@ -475,7 +488,7 @@ def wrap_description(text: str):
             line = word[:50]
     if line:
         lines.append(line)
-    return lines[:3]
+    return lines[:most]
 
 
 def set_bytes(disks) -> bytes:

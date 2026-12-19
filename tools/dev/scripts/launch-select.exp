@@ -1,0 +1,34 @@
+# SELECT during a launch (run with --realtime on a copy of the sample, the
+# content server on port 8080 holding B17's four-disk set): B17 is launched,
+# a tap puts the next disk in drive A, a hold restarts the RP into the menu,
+# and the ST's reset brings the menu back.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key down
+expect b menu: DOWN at B 1
+expect hero menu: hero B17 Flying Fortress
+key space
+expect open menu: FIRE at B 1, preview of B17
+expect here menu: disks of B17 Flying Fortress Microprose here
+sleep 1
+key space
+expect launch menu: launch screen for B17
+expect ready menu: disks ready to start
+sleep 1
+shot launch-screen
+key space
+expect start menu: START B17
+expect slot4 launch: drive A slot 4: .*/PLAY/C807D536/D04.rw
+expect floppy launch: the floppy is ready
+sleep 3
+select tap
+expect disk2 launch: SELECT, drive A to disk
+select hold
+expect back launch: SELECT held, back to the menu
+expect menu-again Cartridge image in RAM verified
+reset warm
+expect hello2 ST hello #1: machine
+expect session2 menu: new ST session
+sleep 2
+shot menu-again

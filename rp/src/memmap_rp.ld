@@ -127,6 +127,13 @@ SECTIONS
     __binary_info_end = .;
     . = ALIGN(4);
 
+    /* commemul's ROM3 ring first: aligned to its size (4 KB) at the start of
+     * RAM it needs no padding, where after the vector table it lost up to 4 KB.
+     * The vector table after it stays on a 256-byte boundary. */
+    .comm_ring (NOLOAD) : {
+        *(.comm_ring)
+    } > RAM
+
    .ram_vector_table (NOLOAD): {
         *(.ram_vector_table)
     } > RAM
