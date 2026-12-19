@@ -2,7 +2,7 @@
 # tune starts with the menu, a step and a letter play their sounds over it;
 # the sound is recorded to menu.wav. With --trace psg_write, Hatari logs every
 # register write the ST makes to its YM.
-expect tunes sound: [1-9][0-9]* tunes on the card
+expect tunes sound: [1-9][0-9]* tunes on the card, music on
 expect tune sound: tune [0-9]+,
 expect hello ST hello #1: machine
 expect session menu: new ST session

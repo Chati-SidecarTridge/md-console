@@ -1,0 +1,18 @@
+# The M key turns the music off and on, and the choice survives a power
+# cycle (run with --sd build/sample --sound): music on at first, M turns it
+# off, a cold reset (the Multi-device powered off and on) starts with it off,
+# M turns it on again.
+expect first sound: [0-9]+ tunes on the card, music on
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key 0x32
+expect off sound: music off
+sleep 2
+reset cold
+expect kept sound: [0-9]+ tunes on the card, music off
+expect hello2 ST hello #1: machine
+expect session2 menu: new ST session
+sleep 1
+key 0x32
+expect on sound: music on

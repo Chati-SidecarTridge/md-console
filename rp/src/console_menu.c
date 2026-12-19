@@ -384,6 +384,10 @@ static void act(const console_action_t *a, uint32_t now) {
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
+    if (k.scancode == CONSOLE_SCAN_MUSIC) {
+      if (k.is_press) console_sound_toggle_music();
+      continue;
+    }
     console_input_key(&s_input, k.scancode, k.is_press, now);
   }
   ikbd_joystick_t j0, j1;

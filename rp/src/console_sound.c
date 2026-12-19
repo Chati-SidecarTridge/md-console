@@ -20,9 +20,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "aconfig.h"
 #include "cart_shared.h"
 #include "commemul.h"
 #include "console_content.h"
+#include "console_tune_builtin.h"
 #include "constants.h"
 #include "debug.h"
 #include "hardware/sync.h"
@@ -66,6 +68,8 @@ static unsigned s_tunes;                   /* on the card */
 static uint8_t s_order[99];
 static unsigned s_order_at, s_order_len;
 static bool s_tune_playing;                /* a tune is open for reading */
+static bool s_builtin;                     /* it is the firmware's own */
+static uint32_t s_builtin_at;              /* its next frame */
 static uint32_t s_rand;
 static char s_credit[72];
 static char s_credit_next[72];
@@ -174,8 +178,33 @@ static void shuffle(unsigned last) {
   s_order_at = 0;
 }
 
+static void set_credit(const char *name, const char *author) {
+  if (author[0]) {
+    snprintf(s_credit_next, sizeof s_credit_next, "%s, %s", name, author);
+  } else {
+    snprintf(s_credit_next, sizeof s_credit_next, "%s", name);
+  }
+  s_credit_from = s_head;
+}
+
+/* The next tune: a random one from the card, or the firmware's own while
+ * the card has none (the very first start). At each end of the built-in
+ * one the card is looked at again, so tunes that arrive take over. */
 static void next_tune(void) {
   s_tune_playing = false;
+  if (s_tunes == 0) s_tunes = console_tune_count();
+  if (s_tunes == 0) {
+    if (!s_builtin) {
+      set_credit(CONSOLE_TUNE_BUILTIN_NAME, CONSOLE_TUNE_BUILTIN_AUTHOR);
+      DPRINTF("sound: the built-in tune\n");
+    }
+    s_builtin = true;
+    s_builtin_at = 0;
+    s_tune_playing = true;
+    return;
+  }
+  s_builtin = false;
+  if (s_order_len != s_tunes) s_order_at = s_order_len = 0;
   for (unsigned tries = 0; tries < s_tunes; tries++) {
     if (s_order_at >= s_order_len) {
       shuffle(s_order_len ? s_order[s_order_len - 1] : 0);
@@ -184,13 +213,7 @@ static void next_tune(void) {
     console_tune_t tune;
     if (console_tune_open(n, &tune)) {
       s_tune_playing = true;
-      if (tune.author[0]) {
-        snprintf(s_credit_next, sizeof s_credit_next, "%s, %s", tune.name,
-                 tune.author);
-      } else {
-        snprintf(s_credit_next, sizeof s_credit_next, "%s", tune.name);
-      }
-      s_credit_from = s_head;
+      set_credit(tune.name, tune.author);
       DPRINTF("sound: tune %02u, %s (%lu frames)\n", n, s_credit_next,
               (unsigned long)tune.frames);
       return;
@@ -204,14 +227,17 @@ void console_sound_init(void) {
   ym_ring_reset(ring());
   s_hellos_seen = st_session_hellos();
   set_mode(CART_YM_MODE_REGISTERS);
+  SettingsConfigEntry *music =
+      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_MUSIC);
+  s_music_on = !(music && strcmp(music->value, "false") == 0);
+  console_ym_fade_to(&s_ym, s_music_on ? CONSOLE_YM_FADE_ONE : 0);
+  s_ym.fade = s_ym.fade_target; /* no fade at power-on */
   /* Real entropy: the boot takes the same time at every power-on. */
   s_rand = get_rand_32() | 1u;
   s_tunes = console_tune_count();
-  DPRINTF("sound: %u tunes on the card\n", s_tunes);
-  if (s_tunes) {
-    shuffle(0);
-    next_tune();
-  }
+  DPRINTF("sound: %u tunes on the card, music %s\n", s_tunes,
+          s_music_on ? "on" : "off");
+  next_tune();
   add_repeating_timer_us(-TICK_US, sound_tick, NULL, &s_timer);
 }
 
@@ -221,7 +247,16 @@ void console_sound_poll(void) {
     uint32_t room = QUEUE_FRAMES - (s_head - s_tail);
     if (room < READ_FRAMES) break;
     uint8_t frames[READ_FRAMES][CONSOLE_YM_REGS];
-    unsigned got = console_tune_read(&frames[0][0], READ_FRAMES);
+    unsigned got;
+    if (s_builtin) {
+      got = CONSOLE_TUNE_BUILTIN_FRAMES - s_builtin_at;
+      if (got > READ_FRAMES) got = READ_FRAMES;
+      memcpy(frames, console_tune_builtin + s_builtin_at * CONSOLE_YM_REGS,
+             got * CONSOLE_YM_REGS);
+      s_builtin_at += got;
+    } else {
+      got = console_tune_read(&frames[0][0], READ_FRAMES);
+    }
     for (unsigned i = 0; i < got; i++) {
       memcpy(s_queue[(s_head + i) % QUEUE_FRAMES], frames[i], CONSOLE_YM_REGS);
     }
@@ -250,6 +285,14 @@ void console_sound_music(bool on) {
 }
 
 bool console_sound_music_on(void) { return s_music_on; }
+
+void console_sound_toggle_music(void) {
+  console_sound_music(!s_music_on);
+  /* Interrupts off while the sector is written: the music pauses a few
+   * VBLs. Core 1 is parked between publishes, as a flash write needs. */
+  settings_put_bool(aconfig_getContext(), ACONFIG_PARAM_MUSIC, s_music_on);
+  settings_save(aconfig_getContext(), true);
+}
 
 const char *console_sound_credit(void) {
   if (!s_credit_shown || !s_music_on) return NULL;

@@ -28,6 +28,7 @@ typedef enum {
 #define CONSOLE_SCAN_LEFT 0x4Bu
 #define CONSOLE_SCAN_RIGHT 0x4Du
 #define CONSOLE_SCAN_FIRE 0x39u
+#define CONSOLE_SCAN_MUSIC 0x32u /* M: the music off and on */
 
 /* Repeat timing, in milliseconds. A held direction repeats after
  * CONSOLE_REPEAT_DELAY_MS; up and down every CONSOLE_REPEAT_UPDOWN_MS; left

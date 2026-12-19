@@ -29,6 +29,10 @@ void console_sound_effect(console_sound_t sound, int arg);
 void console_sound_music(bool on);
 bool console_sound_music_on(void);
 
+/* The M key: the music off or on, and the choice saved in the app's
+ * settings, so the next power-on starts the same way. */
+void console_sound_toggle_music(void);
+
 /* "name, author" of the tune that started playing less than six seconds
  * ago, or NULL. */
 const char *console_sound_credit(void);

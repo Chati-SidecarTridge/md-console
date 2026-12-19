@@ -1,0 +1,12 @@
+# The very first start: a card with no tunes (run with a copy of the sample
+# without console/MUSIC, and --sound). The firmware's own tune plays from the
+# menu's first frame, its credit under the row; recorded to builtin.wav.
+expect none sound: 0 tunes on the card, music on
+expect builtin sound: the built-in tune
+expect hello ST hello #1: machine
+expect session menu: new ST session
+record builtin
+sleep 1
+shot credit
+sleep 4
+record
