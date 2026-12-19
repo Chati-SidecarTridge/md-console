@@ -14,8 +14,10 @@
 
 // Booster's client, which links TLS in always: one build serves http:// and
 // https://, chosen per request from the URL's scheme. md-console builds it so
-// with APP_DOWNLOAD_HTTPS=1 (rp/src/CMakeLists.txt); with 0 it is HTTP only,
-// no mbedTLS, and an https:// URL is refused, until there is the RAM for TLS.
+// with APP_DOWNLOAD_HTTPS=1 (rp/src/CMakeLists.txt); md-console builds it with
+// 0: HTTP only, no mbedTLS, and an https:// URL is refused. TLS would take
+// about 40 KB of heap at its peak, a larger window and pool and a bigger
+// stack, and its handshake would stall the frame.
 // The value comes from CMakeLists.txt for every source file: a file built
 // with another would lay HTTPC_REQUEST_T out differently from the rest.
 #ifndef APP_DOWNLOAD_HTTPS
