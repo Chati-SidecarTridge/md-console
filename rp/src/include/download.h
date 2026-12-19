@@ -180,6 +180,28 @@ const char *download_getFilepath(void);
 void download_setFilepath(const char *path);
 
 /**
+ * @brief How long download_poll() may spend writing the body to the card in
+ * one call, in microseconds: whole pieces of two sectors until the budget is
+ * spent, at least one when one is ready, the network polled between them.
+ * 0, the default, writes one piece per call.
+ */
+void download_setWriteBudget(uint32_t us);
+
+typedef struct {
+  uint32_t startUs;        // when download_start() was called
+  uint32_t elapsedUs;      // since then, as download_getStats() was called
+  uint32_t bytes;          // written to the card
+  uint32_t writes;         // f_write calls
+  uint32_t writeUs;        // spent in them
+  uint32_t longestWriteUs; // the longest one
+} download_stats_t;
+
+/**
+ * @brief The current or last download's figures, from its start.
+ */
+void download_getStats(download_stats_t *out);
+
+/**
  * @brief Where download_confirm() puts the file: a full path on the card, or
  * NULL or "" for the URL's own name in the app folder. The download itself
  * goes to the app folder's tmp.download, so the destination never holds a

@@ -75,6 +75,36 @@ static int s_li;                      /* the letter in view */
 #define FETCH_RETRY_MS 30000u
 static int s_fetching = -1;
 static uint32_t s_retry_at[CONSOLE_LETTERS];
+#if defined(_DEBUG) && (_DEBUG != 0)
+/* Debug builds: test downloads from the card's NETTEST.TXT, fetched after the
+ * missing letters, one line each, "host-path card-path" (tools/dev/README.md:
+ * a disk-sized file downloaded while the menu runs). */
+#define DEV_FETCHES 4
+#define DEV_FETCHING CONSOLE_LETTERS /* s_fetching's value for one of them */
+static char s_dev_fetch[DEV_FETCHES][2][CONSOLE_PATH_MAX];
+static int s_dev_count, s_dev_next;
+
+static void load_dev_fetches(void) {
+  char path[CONSOLE_PATH_MAX], text[512];
+  console_content_file_path("NETTEST.TXT", path);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return;
+  UINT got = 0;
+  f_read(&f, text, sizeof text - 1, &got);
+  f_close(&f);
+  text[got] = '\0';
+  for (char *line = strtok(text, "\r\n"); line && s_dev_count < DEV_FETCHES;
+       line = strtok(NULL, "\r\n")) {
+    char *dest = strchr(line, ' ');
+    if (dest == NULL || line[0] == '#') continue;
+    *dest++ = '\0';
+    snprintf(s_dev_fetch[s_dev_count][0], CONSOLE_PATH_MAX, "%s", line);
+    snprintf(s_dev_fetch[s_dev_count][1], CONSOLE_PATH_MAX, "%s", dest);
+    DPRINTF("menu: test fetch %s to %s\n", line, dest);
+    s_dev_count++;
+  }
+}
+#endif
 static int s_count;                   /* its games (0 when its index is not here) */
 /* The letter's ids and flags, in the cartridge window's free arena
  * (cart_shared.h): RP-only memory the ST never reads. */
@@ -234,6 +264,9 @@ void console_menu_init(void) {
     if (first < 0 && s_counts[i] > 0) first = i;
   }
   set_palette(k_grey, &k_grey_roles);
+#if defined(_DEBUG) && (_DEBUG != 0)
+  load_dev_fetches();
+#endif
   /* Start at A when it is there, else at the first letter that is. */
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   show_game(s_focus);
@@ -699,6 +732,9 @@ static void fetch_lists(uint32_t now) {
   if (s_fetching >= 0 && r != CONSOLE_FETCH_IDLE) {
     int li = s_fetching;
     s_fetching = -1;
+#if defined(_DEBUG) && (_DEBUG != 0)
+    if (li == DEV_FETCHING) return; /* console_net logged it */
+#endif
     char c = console_rail_letter(li);
     if (r == CONSOLE_FETCH_DONE) {
       s_counts[li] = console_index_count(c);
@@ -720,6 +756,16 @@ static void fetch_lists(uint32_t now) {
     int li = i < 0 ? s_li : i; /* the letter in view first */
     if (s_counts[li] < 0 && (int32_t)(now - s_retry_at[li]) >= 0) pick = li;
   }
+#if defined(_DEBUG) && (_DEBUG != 0)
+  if (pick < 0 && s_dev_next < s_dev_count) {
+    if (console_net_fetch(s_dev_fetch[s_dev_next][0],
+                          s_dev_fetch[s_dev_next][1])) {
+      s_fetching = DEV_FETCHING;
+      s_dev_next++;
+    }
+    return;
+  }
+#endif
   if (pick < 0) return;
   char c = console_rail_letter(pick);
   char host_path[32], path[CONSOLE_PATH_MAX];

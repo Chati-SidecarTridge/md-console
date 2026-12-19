@@ -39,6 +39,10 @@ static bool read_at(const char *path, uint32_t offset, void *buf,
   return ok;
 }
 
+void console_content_file_path(const char *name, char path[CONSOLE_PATH_MAX]) {
+  snprintf(path, PATH_MAX_LEN, "%s/%s", s_folder, name);
+}
+
 void console_index_path(char letter, char path[CONSOLE_PATH_MAX]) {
   snprintf(path, PATH_MAX_LEN, "%s/INDEX/%c.IDX", s_folder, letter);
 }

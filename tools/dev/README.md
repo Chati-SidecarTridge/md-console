@@ -299,7 +299,12 @@ md-console's scripts, all with `--sd build/sample`: `menu-controls.exp`, `hero-r
 `browse-letters.exp`, `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes), `music-key.exp` (`--sound`: M off, a cold reset keeps it, M on), `builtin-tune.exp` (`--sound --realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound --realtime`: a warm reset, the tune plays on), `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
 walk through B and T and their previews, to watch), `missing-letter.exp` with a copy of the
 sample without `console/INDEX/Q.IDX` and `--md-option wifi=off`, and `fetch-list.exp` with that copy
-and the content server running on port 8080: Q's index fetched over EmuMD's Wi-Fi.
+and the content server running on port 8080: Q's index fetched over EmuMD's Wi-Fi, and
+`fetch-disk.exp`, an 800 KB file downloaded while the menu is browsed: a copy of the sample with a
+`console/TEST` folder and a `console/NETTEST.TXT` that reads
+`console/TEST/DISK800.BIN /console/TEST/DISK800.BIN` (debug builds fetch the files that list names),
+and the content server serving a root that has the file (`head -c 819200 /dev/urandom`), slowed with
+`/_knobs?kbps=60` so the download outlasts the browsing.
 
 `--md-option KEY=VALUE` (repeatable) passes an option to EmuMD: `wifi=off`, `wifi=badauth`,
 `wifi=nonet`, `wifi=fail` and the rest of its guide's Wi-Fi options. EmuMD's network is this

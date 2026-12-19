@@ -27,6 +27,11 @@
 #define JOIN_ATTEMPTS 3
 /* While up, the link is looked at once a second. */
 #define LINK_CHECK_MS 1000u
+/* The card writes a download may take in one pass of the main loop, after
+ * the frame is published: a guess that leaves the next frame its drawing
+ * time (a 4 KB write blocked about 16 ms on the device), to be measured at
+ * the release gate. At least one piece of two sectors goes each pass. */
+#define WRITE_BUDGET_US 5000u
 
 static console_net_state_t s_state = CONSOLE_NET_OFF;
 static const char *s_status = "No Wi-Fi set up";
@@ -150,7 +155,14 @@ static void poll_fetch(void) {
   }
   FILINFO fi;
   unsigned long size = f_stat(s_dest, &fi) == FR_OK ? (unsigned long)fi.fsize : 0;
+  download_stats_t st;
+  download_getStats(&st);
+  unsigned long ms = st.elapsedUs / 1000u;
   DPRINTF("net: fetched %s, %lu bytes\n", s_dest, size);
+  DPRINTF("net: %lu ms, %lu KB/s, %lu writes, %lu ms writing, longest %lu us\n",
+          ms, ms ? (unsigned long)(st.bytes / ms) : 0ul,
+          (unsigned long)st.writes, (unsigned long)(st.writeUs / 1000u),
+          (unsigned long)st.longestWriteUs);
   s_fetch = CONSOLE_FETCH_DONE;
 }
 
@@ -175,6 +187,7 @@ bool console_net_fetch(const char *path, const char *dest) {
   snprintf(s_dest, sizeof s_dest, "%s", dest);
   download_setFilepath(s_url);
   download_setDestination(s_dest);
+  download_setWriteBudget(WRITE_BUDGET_US);
   DPRINTF("net: fetching %s\n", s_url);
   if (download_start() != DOWNLOAD_OK) {
     DPRINTF("net: fetch did not start, %s (error %d)\n", s_url,

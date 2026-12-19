@@ -61,6 +61,9 @@ int console_index_count(char letter);
 #define CONSOLE_PATH_MAX 96
 void console_index_path(char letter, char path[CONSOLE_PATH_MAX]);
 
+/* A file in the app's folder, by name. */
+void console_content_file_path(const char *name, char path[CONSOLE_PATH_MAX]);
+
 /* A letter's game ids and flags, in its index's order, in one pass through
  * the file: at most `max`. Returns how many, or -1 when the index is not on
  * the card. */

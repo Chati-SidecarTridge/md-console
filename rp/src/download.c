@@ -41,16 +41,22 @@ static char location[DOWNLOAD_URL_SIZE] = {0};    // off the 4 KB stack
 static absolute_time_t reissueAt;
 
 // The body is queued by the receive callback and written by download_poll(),
-// one chunk per call: a pass of the caller's loop then holds at most one card
-// write. The data not yet written holds the TCP window shut, so the server
+// in pieces of two sectors, as many per call as fit in the caller's budget
+// (download_setWriteBudget(); at least one), with the network polled between
+// them. The data not yet written holds the TCP window shut, so the server
 // sends no faster than the card takes it. Writing each packet from the
 // callback as it arrived, several per pass, held the ST's 1 KB commands for
-// 41 ms each during a download and failed 3 of 3,000. Sector-aligned 4 KB
-// chunks also cost the card fewer operations than 1,460-byte packets.
-#define DOWNLOAD_WRITE_CHUNK 4096
+// 41 ms each during a download and failed 3 of 3,000 (md-microfirmware-
+// template); a whole 4 KB chunk blocked about 16 ms, most of a frame. A piece
+// shorter than DOWNLOAD_WRITE_PIECE is written only once the response is
+// whole, so every write starts on a sector boundary and FatFs never reads a
+// sector back to fill it.
+#define DOWNLOAD_WRITE_PIECE 1024
 static struct pbuf *pending = NULL;
 static struct altcp_pcb *pendingConn = NULL;
 static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
+static uint32_t writeBudgetUs = 0;  // 0: one piece per download_poll()
+static download_stats_t stats;
 
 // Generates a temporary file path for downloads.
 static void getTmpFilenamePath(char filename[DOWNLOAD_BUFFLINE_SIZE]) {
@@ -82,14 +88,24 @@ static void fail(download_err_t err) {
   deleteTmpFile();
 }
 
-// Write one chunk of the queued body, and open the TCP window by as much
+// Write one piece of the queued body, and open the TCP window by as much
 // while the connection is still up (httpc frees it when the request ends).
-static void writePendingChunk(void) {
-  u16_t len = (pending->tot_len < DOWNLOAD_WRITE_CHUNK) ? pending->tot_len
-                                                        : DOWNLOAD_WRITE_CHUNK;
+// False when there is no whole piece to write yet, or the write failed.
+static bool writePendingPiece(void) {
+  u16_t len = (pending->tot_len < DOWNLOAD_WRITE_PIECE) ? pending->tot_len
+                                                        : DOWNLOAD_WRITE_PIECE;
+  if (len < DOWNLOAD_WRITE_PIECE && !request.complete) {
+    return false;  // the rest of the piece is still on its way
+  }
   pbuf_copy_partial(pending, writeChunk, len, 0);
   UINT written = 0;
+  uint32_t t0 = time_us_32();
   FRESULT res = f_write(&file, writeChunk, len, &written);
+  uint32_t took = time_us_32() - t0;
+  stats.writeUs += took;
+  if (took > stats.longestWriteUs) stats.longestWriteUs = took;
+  stats.writes++;
+  stats.bytes += written;
   pending = pbuf_free_header(pending, len);
   if (res != FR_OK || written != len) {
     DPRINTF("Error writing to file: %i\n", res);
@@ -100,10 +116,23 @@ static void writePendingChunk(void) {
       downloadError = DOWNLOAD_TRANSFER_ERROR;
       altcp_abort(pendingConn);
     }
-    return;
+    return false;
   }
   if (!request.complete) {
     altcp_recved(pendingConn, len);
+  }
+  return true;
+}
+
+// The queued body's pieces, within the budget, the network polled between
+// them so more of the body keeps arriving.
+static void writePending(void) {
+  uint32_t t0 = time_us_32();
+  while (pending != NULL && writePendingPiece()) {
+    if (time_us_32() - t0 >= writeBudgetUs) break;
+    if (!request.complete) {
+      async_context_poll(cyw43_arch_async_context());
+    }
   }
 }
 
@@ -416,8 +445,10 @@ download_err_t download_start() {
   dropPending();
   download_err_t err = filepathTooLong ? DOWNLOAD_URLTOOLONG_ERROR
                                        : parseUrl(filepath, &components);
+  memset(&stats, 0, sizeof(stats));
+  stats.startUs = time_us_32();
   if (err == DOWNLOAD_OK && writeChunk == NULL) {
-    writeChunk = malloc(DOWNLOAD_WRITE_CHUNK);
+    writeChunk = malloc(DOWNLOAD_WRITE_PIECE);
     if (writeChunk == NULL) {
       err = DOWNLOAD_TRANSFER_ERROR;
     }
@@ -435,7 +466,7 @@ download_err_t download_start() {
 
 download_poll_t download_poll() {
   if (pending != NULL) {
-    writePendingChunk();
+    writePending();
   }
   if (!request.complete) {
     // Never wait here: the caller's loop also answers the ST. Waiting up to
@@ -553,6 +584,13 @@ void download_setFilepath(const char *path) {
   filepathTooLong = strlen(path) >= sizeof(filepath);
   strncpy(filepath, path, sizeof(filepath) - 1);
   filepath[sizeof(filepath) - 1] = '\0';
+}
+
+void download_setWriteBudget(uint32_t us) { writeBudgetUs = us; }
+
+void download_getStats(download_stats_t *out) {
+  *out = stats;
+  out->elapsedUs = time_us_32() - stats.startUs;
 }
 
 void download_setDestination(const char *path) {
