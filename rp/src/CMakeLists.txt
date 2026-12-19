@@ -129,9 +129,12 @@ target_sources(${PROJECT_NAME} PRIVATE
         console_menu.c
         console_content.c
         console_draw.c
+        crc32.c
+        console_cache.c
         console_layout.c
         console_net.c
         console_sound.c
+        console_sync.c
         console_ym.c
         ym_ring.c
         fb.c

@@ -7,9 +7,12 @@
 #ifndef CONSOLE_MENU_H
 #define CONSOLE_MENU_H
 
+#include <stdbool.h>
+
 /* Once, after fb_init() and audio_init(): the input mode (the keyboard and
- * both joystick ports) and the menu's first state. */
-void console_menu_init(void);
+ * both joystick ports) and the menu's first state. `card`: the SD card
+ * mounted (without one the menu says so). */
+void console_menu_init(bool card);
 
 /* The ST rebooted (st_session_consume_boot()): its IKBD was reset, so the
  * input mode goes out again, and the menu starts over. */

@@ -40,9 +40,21 @@ console_net_state_t console_net_state(void);
 const char *console_net_status(void);
 
 /* Starts fetching `path` (relative to the host, "console/INDEX/Q.IDX") to
- * `dest` on the card (a full path). False if the network is not up, no host
- * is set, or a fetch is already on its way. */
-bool console_net_fetch(const char *path, const char *dest);
+ * `dest` on the card (a full path; missing folders are made). It must arrive
+ * with `size` bytes and CRC-32 `crc`, as the published layout lists them, or
+ * it fails and the card keeps nothing (size 0: not checked). False if the
+ * network is not up, no host is set, or a fetch is already on its way. */
+#include <stdint.h>
+bool console_net_fetch(const char *path, const char *dest, uint32_t size,
+                       uint32_t crc);
+
+/* What the fetch on its way has written to the card so far (0 when none):
+ * a progress bar's part of it. */
+uint32_t console_net_bytes(void);
+
+/* Stops the fetch on its way; it then reports FAILED, the card keeping
+ * nothing of it. */
+void console_net_cancel(void);
 
 /* The fetch's state; DONE and FAILED are reported once, then IDLE. */
 console_fetch_t console_net_fetch_result(void);

@@ -50,6 +50,13 @@ $(BUILD)/%-25fps: %.c FORCE | $(BUILD)
 	$(CC) $(CFLAGS) -DAPP_PROFILE=PROFILE_25FPS -o $@ $< \
 	  $(addprefix $(REPO)/,$(shell sed -n '1s|^// units: ||p' $<)) $(LDFLAGS)
 
+# The published layout written by tools/make_sample.py's writers, for the RP's
+# reader to read back (test_console_content.c).
+$(BUILD)/test_console_content: $(BUILD)/content_fixture/console/CATALOG.BIN
+$(BUILD)/content_fixture/console/CATALOG.BIN: content_fixture.py $(REPO)/tools/make_sample.py | $(BUILD)
+	rm -rf $(BUILD)/content_fixture
+	$(PYTHON) content_fixture.py $(BUILD)/content_fixture
+
 $(BUILD):
 	mkdir -p $@
 

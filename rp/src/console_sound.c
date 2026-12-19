@@ -27,6 +27,7 @@
 #include "console_tune_builtin.h"
 #include "constants.h"
 #include "debug.h"
+#include "ff.h"
 #include "hardware/sync.h"
 #include "pico/rand.h"
 #include "pico/time.h"
@@ -64,9 +65,15 @@ volatile uint32_t consoleSoundVbls;      /* frames sent, over SWD */
 volatile uint32_t consoleSoundUnderruns; /* VBLs with the queue empty */
 
 /* ---- The main loop's state. */
-static unsigned s_tunes;                   /* on the card */
-static uint8_t s_order[99];
+/* The tunes: MUSIC/TUNES.IDX's entries when the list is on the card (only
+ * those whose .YMR is there play; the next missing one is wanted), else the
+ * card's 01.YMR, 02.YMR, ... up to the first gap. */
+static unsigned s_tunes;                   /* listed */
+static uint8_t s_numbers[99];              /* their numbers (<nn>.YMR) */
+static bool s_listed;                      /* from TUNES.IDX */
+static uint8_t s_order[99];                /* places in s_numbers, shuffled */
 static unsigned s_order_at, s_order_len;
+static int s_wanted = -1;                  /* the next tune not on the card */
 static bool s_tune_playing;                /* a tune is open for reading */
 static bool s_builtin;                     /* it is the firmware's own */
 static uint32_t s_builtin_at;              /* its next frame */
@@ -161,17 +168,40 @@ static uint32_t rand32(void) {
   return s_rand;
 }
 
+static void load_tunes(void) {
+  int n = console_tunes_count();
+  s_listed = n >= 0;
+  s_tunes = 0;
+  if (s_listed) {
+    console_tune_entry_t e;
+    for (int k = 0; k < n && s_tunes < sizeof s_numbers; k++) {
+      if (console_tunes_entry((unsigned)k, &e)) s_numbers[s_tunes++] = e.number;
+    }
+  } else {
+    unsigned count = console_tune_count();
+    for (unsigned i = 0; i < count && i < sizeof s_numbers; i++) s_numbers[s_tunes++] = (uint8_t)(i + 1);
+  }
+}
+
+static bool tune_file_here(unsigned number) {
+  char rel[16], path[CONSOLE_PATH_MAX];
+  FILINFO fi;
+  snprintf(rel, sizeof rel, "MUSIC/%02u.YMR", number);
+  console_content_file_path(rel, path);
+  return f_stat(path, &fi) == FR_OK;
+}
+
 /* A new random order of every tune, not starting with the one just played. */
 static void shuffle(unsigned last) {
   s_order_len = s_tunes;
-  for (unsigned i = 0; i < s_tunes; i++) s_order[i] = (uint8_t)(i + 1);
+  for (unsigned i = 0; i < s_tunes; i++) s_order[i] = (uint8_t)i;
   for (unsigned i = s_tunes; i > 1; i--) {
     unsigned j = rand32() % i;
     uint8_t t = s_order[i - 1];
     s_order[i - 1] = s_order[j];
     s_order[j] = t;
   }
-  if (s_tunes > 1 && s_order[0] == last) {
+  if (s_tunes > 1 && s_numbers[s_order[0]] == last) {
     s_order[0] = s_order[1];
     s_order[1] = (uint8_t)last;
   }
@@ -190,10 +220,27 @@ static void set_credit(const char *name, const char *author) {
 /* The next tune: a random one from the card, or the firmware's own while
  * the card has none (the very first start). At each end of the built-in
  * one the card is looked at again, so tunes that arrive take over. */
+/* The next tune in the order whose file is not on the card: the one to
+ * fetch while this one plays. */
+static void choose_wanted(void) {
+  s_wanted = -1;
+  if (!s_listed) return;
+  for (unsigned i = 0; i < s_tunes; i++) {
+    unsigned place = s_order_len ? s_order[(s_order_at + i) % s_order_len] : i;
+    if (!tune_file_here(s_numbers[place])) {
+      s_wanted = (int)place;
+      return;
+    }
+  }
+}
+
 static void next_tune(void) {
   s_tune_playing = false;
-  if (s_tunes == 0) s_tunes = console_tune_count();
-  if (s_tunes == 0) {
+  if (s_tunes == 0 || s_listed != (console_tunes_count() >= 0)) load_tunes();
+  bool any = false;
+  for (unsigned i = 0; i < s_tunes && !any; i++) any = tune_file_here(s_numbers[i]);
+  if (!any) {
+    choose_wanted();
     if (!s_builtin) {
       set_credit(CONSOLE_TUNE_BUILTIN_NAME, CONSOLE_TUNE_BUILTIN_AUTHOR);
       DPRINTF("sound: the built-in tune\n");
@@ -209,16 +256,36 @@ static void next_tune(void) {
     if (s_order_at >= s_order_len) {
       shuffle(s_order_len ? s_order[s_order_len - 1] : 0);
     }
-    unsigned n = s_order[s_order_at++];
+    unsigned n = s_numbers[s_order[s_order_at++]];
     console_tune_t tune;
     if (console_tune_open(n, &tune)) {
       s_tune_playing = true;
       set_credit(tune.name, tune.author);
       DPRINTF("sound: tune %02u, %s (%lu frames)\n", n, s_credit_next,
               (unsigned long)tune.frames);
+      choose_wanted();
       return;
     }
   }
+}
+
+bool console_sound_wanted(console_want_t *w) {
+  if (s_wanted < 0) return false;
+  console_tune_entry_t e;
+  int count = console_tunes_count();
+  for (int k = 0; k < count; k++) {
+    if (console_tunes_entry((unsigned)k, &e) && e.number == s_numbers[s_wanted]) {
+      snprintf(w->path, sizeof w->path, "MUSIC/%02u.YMR", e.number);
+      w->size = e.size;
+      w->crc = e.crc;
+      return true;
+    }
+  }
+  return false;
+}
+
+void console_sound_arrived(const char *path) {
+  if (s_wanted >= 0 && strncmp(path, "MUSIC/", 6) == 0) choose_wanted();
 }
 
 void console_sound_init(void) {
@@ -234,8 +301,8 @@ void console_sound_init(void) {
   s_ym.fade = s_ym.fade_target; /* no fade at power-on */
   /* Real entropy: the boot takes the same time at every power-on. */
   s_rand = get_rand_32() | 1u;
-  s_tunes = console_tune_count();
-  DPRINTF("sound: %u tunes on the card, music %s\n", s_tunes,
+  load_tunes();
+  DPRINTF("sound: %u tunes %s, music %s\n", s_tunes, s_listed ? "listed" : "on the card",
           s_music_on ? "on" : "off");
   next_tune();
   add_repeating_timer_us(-TICK_US, sound_tick, NULL, &s_timer);

@@ -318,7 +318,7 @@ the network up and nothing to fetch.
 ```bash
 python3 tools/dev/hatari_run.py --sd build/sample --expect tools/dev/scripts/hero-row.exp --name hero
 python3 tools/dev/check_picture.py tools/dev/logs/runs/<run>/shots/first.png \
-    build/sample/console/GAME/<id>.PIC
+    build/sample/console/GAME/<xx>/<id>.PIC
 ```
 
 Compares a screenshot with a sample picture pixel for pixel (each colour reduced to the ST's 3 bits a

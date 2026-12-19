@@ -1,0 +1,31 @@
+# "Ready to play" (run with a copy of the sample and the content server on
+# port 8080, whose copy holds B17's disk set, --realtime): B17's preview
+# fetches its disks and B17 joins the ready row; up from '0' reaches it, and
+# after a cold reset the menu starts on it.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key down
+expect b menu: DOWN at B 1
+expect hero menu: hero B17 Flying Fortress
+key space
+expect open menu: FIRE at B 1, preview of B17 Flying Fortress
+expect here menu: disks of B17 Flying Fortress Microprose here
+expect ready menu: 1CCEC09E ready to play, 1 games ready
+sleep 1
+key up
+expect back menu: UP in the preview, back at B 1
+key up
+expect a menu: UP at A 1
+key up
+expect zero menu: UP at 0 1
+key up
+expect star menu: UP at \* 1
+sleep 2
+shot ready-row
+reset cold
+expect start menu: letter \*, 1 games
+expect hello2 ST hello #1: machine
+expect session2 menu: new ST session
+sleep 2
+shot after-reset

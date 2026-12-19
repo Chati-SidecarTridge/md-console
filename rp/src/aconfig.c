@@ -10,6 +10,7 @@ static SettingsConfigEntry defaultEntries[] = {
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
     {ACONFIG_PARAM_MUSIC, SETTINGS_TYPE_BOOL, "true"},
     {ACONFIG_PARAM_HOST, SETTINGS_TYPE_STRING, ACONFIG_HOST_DEFAULT},
+    {ACONFIG_PARAM_CACHE_FREE, SETTINGS_TYPE_INT, "64"},
 };
 
 // Create a global context for our settings

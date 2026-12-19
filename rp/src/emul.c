@@ -27,6 +27,7 @@
 #include "console_content.h"
 #include "console_menu.h"
 #include "console_net.h"
+#include "console_sync.h"
 #include "console_sound.h"
 #include "devhooks.h"
 #include "fb.h"
@@ -135,7 +136,8 @@ void emul_start() {
   SettingsConfigEntry *folder =
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
   const char *folderName = folder ? folder->value : "/test";
-  if (sdcard_initFilesystem(&fsys, folderName) != SDCARD_INIT_OK) {
+  bool card = sdcard_initFilesystem(&fsys, folderName) == SDCARD_INIT_OK;
+  if (!card) {
     DPRINTF("SD card unavailable. Continuing without SD.\n");
   }
 
@@ -153,8 +155,9 @@ void emul_start() {
   // The network before the sound: bringing the Wi-Fi chip up loads its
   // firmware, which blocks for a moment, before the tune's queue starts.
   console_net_init();
+  console_sync_init(card); /* the cache's recency file and margin */
   console_sound_init();
-  console_menu_init();
+  console_menu_init(card);
 
   // Main loop:
   //   1. Drain the ROM3 commemul ring; ikbd_consume_rom3_sample keeps the

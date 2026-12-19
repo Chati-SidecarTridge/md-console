@@ -21,6 +21,8 @@
  * (tools/dev/content_server.py, port 8080), which the device sees at
  * 10.0.2.2. */
 #define ACONFIG_PARAM_HOST "HOST"
+/* md-console: the megabytes the cache keeps free on the card */
+#define ACONFIG_PARAM_CACHE_FREE "CACHEFREE"
 #ifdef EMUMD
 #define ACONFIG_HOST_DEFAULT "http://10.0.2.2:8080"
 #else
