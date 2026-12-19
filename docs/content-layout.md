@@ -1,0 +1,171 @@
+# md-console's published content layout
+
+**Version 1.** This is the contract between the export, which lives in
+colections-adaptation-multidevice and publishes the content, and md-console's RP, which reads it.
+Both follow this file; a change to it is a change to both.
+
+## Principles
+
+- **Computed when published, not on the RP.** Everything the RP would otherwise derive (a
+  picture's palette and its two menu colours, a tile's dithered ghost, a description's line breaks,
+  sort order, sizes and checksums) is in the files. The RP reads fixed offsets and parses nothing.
+- **The card mirrors the host.** A file at `http://<host>/console/<path>` is cached on the card at
+  `<folder>/<path>` (`<folder>` is the app's `FOLDER` setting, `/console` by default). Every name is
+  8.3, upper case.
+- **Plain HTTP, final URLs.** The host is `ataristdb.sidecartridge.com`. Every file answers `200`
+  over HTTP at its own path: no redirect, no HTTPS, no chunked transfer (md-console refuses chunked
+  bodies). The `Content-Length` header is always sent.
+- **Little-endian numbers.** Text is ASCII 32..126 (what the menu's fonts draw), NUL-padded to its
+  field, never NUL-terminated past the field.
+- **Every file starts with a 4-byte magic and a u16 version.** The RP refuses a magic or a version
+  it does not know.
+- **Checked on arrival.** Each file's size and CRC-32 are listed by the file that points to it
+  (`CATALOG.BIN` lists the indexes, an index lists a game's files). The RP compares them after a
+  download and before renaming the file into place; a file that does not match is deleted and fetched
+  again later.
+
+CRC-32 is the IEEE polynomial (zlib's `crc32()`, init `0xFFFFFFFF`, final XOR `0xFFFFFFFF`).
+
+## The tree
+
+```
+console/
+  CATALOG.BIN            the root: the catalogue's serial, the letters' indexes, the tunes' list
+  INDEX/<L>.IDX          one per letter: 0 (numbers and symbols), A..Z
+  GAME/<id>.PIC          a game's title screen
+  GAME/<id>.PLY          a play screen (when there is one)
+  GAME/<id>.TIL          the 64x40 tile and its ghost
+  GAME/<id>.TXT          the description, pre-wrapped (when there is one)
+  MENU/<menu>.MNU        a crackers' menu screen, shared by the games on that disk
+  DISK/<set>.SET         a disk set: its disks, their order, sizes and checksums
+  DISK/<set>.D01 ..      the set's disks, raw .st images, as the collection tested them
+  MUSIC/TUNES.IDX        the tunes: number, length, credit, size, checksum
+  MUSIC/<nn>.YMR         a tune: YM register frames
+```
+
+`<id>`, `<menu>` and `<set>` are a u32 written as 8 upper-case hex digits.
+
+## CATALOG.BIN
+
+The one file the RP asks for at every start. If its serial is the card's, nothing else is checked.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | `"MDCC"` |
+| 4 | 2 | version, 1 |
+| 6 | 2 | 27, the number of letter entries |
+| 8 | 4 | serial: grows by one with every publication |
+| 12 | 4 | the publication's date, seconds since 1970 (UTC) |
+| 16 | 27 × 12 | per letter, `0` then `A`..`Z`: u16 games, u16 record size, u32 the index's size, u32 its CRC-32 |
+| 340 | 12 | the tunes' list: u16 tunes, u16 entry size, u32 `TUNES.IDX`'s size, u32 its CRC-32 |
+| 352 | 32 | reserved, 0 |
+
+384 bytes. A letter with no games has 0 games and an index of just its header.
+
+## INDEX/&lt;L&gt;.IDX
+
+A 16-byte header, then one record per game, sorted by title (a leading "The", "A" or "An"
+ignored, case folded).
+
+Header: `"MDCI"`, u16 version 2, u16 games, u16 record size (128), the letter (1 byte), 7 bytes 0.
+
+Record, 128 bytes:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | game id, stable across publications (assigned by the collection, never reused) |
+| 4 | 40 | title |
+| 44 | 24 | publisher |
+| 68 | 20 | the crackers' disk, as the menu shows it ("Automation 453") |
+| 88 | 2 | year, 0 when unknown |
+| 90 | 1 | disks in the set |
+| 91 | 1 | flags: 1 plays on the ST, 2 plays on the STE, 4 patched for the Multi-device, 8 has a title screen, 16 has a play screen, 32 has a crackers' menu screen, 64 has a description |
+| 92 | 4 | menu id (`MENU/<menu>.MNU`), 0 when none |
+| 96 | 1 | verdict on the ST (TOS 1.04): 0 untested, 1 works, 2 works patched, 3 fails |
+| 97 | 1 | verdict on the STE (TOS 1.62), same values |
+| 98 | 1 | the least ST RAM it needs, in 512 KB steps (1 = 512 KB, 2 = 1 MB), 0 unknown |
+| 99 | 1 | where it is on the crackers' menu: 1-based entry, 0 unknown |
+| 100 | 4 | disk set id (`DISK/<set>.SET`) |
+| 104 | 4 | CRC-32 of `GAME/<id>.PIC`, 0 when none |
+| 108 | 4 | CRC-32 of `GAME/<id>.PLY` |
+| 112 | 4 | CRC-32 of `GAME/<id>.TIL` |
+| 116 | 4 | CRC-32 of `GAME/<id>.TXT` |
+| 120 | 4 | CRC-32 of `MENU/<menu>.MNU` |
+| 124 | 4 | reserved, 0 |
+
+Pictures and tiles have fixed sizes (below), so only their checksums are listed. A game is listed
+only when it plays on at least one of the two machines.
+
+## GAME/&lt;id&gt;.PIC, .PLY and MENU/&lt;menu&gt;.MNU
+
+32,048 bytes. A 16-byte header: `"MDCP"`, u16 version 2, u16 width 320, u16 height 200, u8 the
+colours used, u8 ground, u8 quiet, 3 bytes 0. Then the 16 palette words (ST `0RGB`, 3 bits a
+channel, white at index 15), then 320×200 at 4 bits a pixel, the left pixel in the high nibble.
+
+**Ground** is the darkest of entries 1..14 (0 unless one is darker); **quiet** is the entry of
+0..14 nearest mid-brightness (110 of 255) whose colour is not the ground's, 15 when there is none.
+Brightness is `(299 r + 587 g + 114 b) / 7` in integers, r, g, b 0..7.
+
+## GAME/&lt;id&gt;.TIL
+
+1,616 bytes. A 16-byte header: `"MDCT"`, u16 version 2, u16 64, u16 40, 6 bytes 0. Then 64×40
+palette indices of the title screen's palette at 4 bits a pixel (each 5×5 block's mean colour,
+the nearest entry), then the ghost: 64×40 bits, 8 bytes a row, the left pixel in bit 7, set where
+the RP draws the screen's quiet colour. The ghost is the tile's brightness stretched to its own
+range (0..15, gamma 0.6) through a 4×4 ordered dither: set when `29 g + 30 > 30 bayer[y % 4][x % 4]`,
+`bayer = 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5`.
+
+## GAME/&lt;id&gt;.TXT
+
+160 bytes. `"MDCD"`, u16 version 1, u8 lines (1..3), 1 byte 0, then 3 lines of 50 characters, each
+NUL-padded. Lines are wrapped at word boundaries for the menu's 6×8 font: 50 characters fill the
+304 pixels the preview gives them.
+
+## DISK/&lt;set&gt;.SET and its disks
+
+A disk set is one crackers' compilation (one disk, or several for a set that spans disks); every
+game on it shares it, so the card keeps one copy.
+
+Header, 16 bytes: `"MDCS"`, u16 version 1, u8 disks (1..9), 9 bytes 0. Then per disk, 32 bytes:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | size in bytes |
+| 4 | 4 | CRC-32 |
+| 8 | 20 | the disk's label ("Automation 453 A") |
+| 28 | 1 | 1 when the game writes to it (saves, high scores), else 0 |
+| 29 | 3 | reserved, 0 |
+
+Disk *n* (1-based, in the set's order: the one in drive A at the start first) is `DISK/<set>.Dnn`.
+It is the raw `.st` image the collection's tests passed: the patched copy where there is one, else
+the good copy, else the database's original. The floppy emulation reads it as it is.
+
+## MUSIC/TUNES.IDX and MUSIC/&lt;nn&gt;.YMR
+
+`TUNES.IDX`: `"MDCU"`, u16 version 1, u16 tunes, u16 entry size (80), 6 bytes 0; then per tune,
+80 bytes: u8 number (`<nn>`, 01..99), 3 bytes 0, u32 the `.YMR`'s size, u32 its CRC-32, u32
+frames, name[32], author[32]. Only tunes cleared for redistribution are listed.
+
+`<nn>.YMR`: an 80-byte header (`"MDCY"`, u16 version, u16 rate 50, u32 frames, u32 loop frame,
+name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 255: no write).
+
+## Changes and the cache
+
+- A new serial in `CATALOG.BIN`: the RP fetches the letter indexes whose size or CRC-32 changed.
+- A changed index: for each game the RP compares the record's checksums with the old record's and
+  fetches only the files whose checksum changed, when they are next needed.
+- Disks never change under a set id: a corrected disk gets a new set id.
+
+## Decided with this version
+
+1. **CRC-32, not SHA-256, on the RP.** md-console runs on a microcontroller: the least computation
+   wins. CRC-32 catches corruption in transit; with plain HTTP there is no adversary for SHA-256 to
+   stop, and SHA-256 over an 800 KB disk would cost the RP about a second of CPU. The collection
+   keeps each disk's SHA-256 for its own records.
+2. **Stable ids from the collection.** The game ids (and the menu and set ids) are assigned by the
+   collection and never reused, so a corrected title keeps its files on the card. (The development
+   sample, `tools/make_sample.py`, derives them from the folded title until the export exists.)
+3. **Descriptions in their own file** (`GAME/<id>.TXT`), fetched with the preview, so the indexes
+   stay small: 2,152 games × 128 bytes is 275 KB in all.
+4. **The crackers' menu entry and the least RAM** (record offsets 99 and 98) are 0 until the
+   collection records them.
