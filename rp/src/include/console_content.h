@@ -57,6 +57,10 @@ void console_content_init(const char *folder);
  * 'A'..'Z'); -1 when the index is not on the card. */
 int console_index_count(char letter);
 
+/* Where a letter's index lives on the card. */
+#define CONSOLE_PATH_MAX 96
+void console_index_path(char letter, char path[CONSOLE_PATH_MAX]);
+
 /* A letter's game ids and flags, in its index's order, in one pass through
  * the file: at most `max`. Returns how many, or -1 when the index is not on
  * the card. */

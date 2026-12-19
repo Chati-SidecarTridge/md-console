@@ -297,8 +297,16 @@ emulation's, so in fast-forward a `sleep` of the script is many seconds of the f
 a script that photographs something timed (`preview.exp`, the disks arriving) needs it.
 md-console's scripts, all with `--sd build/sample`: `menu-controls.exp`, `hero-row.exp`,
 `browse-letters.exp`, `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes), `music-key.exp` (`--sound`: M off, a cold reset keeps it, M on), `builtin-tune.exp` (`--sound --realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound --realtime`: a warm reset, the tune plays on), `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
-walk through B and T and their previews, to watch), and `missing-letter.exp` with a copy of the
-sample without `console/INDEX/Q.IDX`.
+walk through B and T and their previews, to watch), `missing-letter.exp` with a copy of the
+sample without `console/INDEX/Q.IDX` and `--md-option wifi=off`, and `fetch-list.exp` with that copy
+and the content server running on port 8080: Q's index fetched over EmuMD's Wi-Fi.
+
+`--md-option KEY=VALUE` (repeatable) passes an option to EmuMD: `wifi=off`, `wifi=badauth`,
+`wifi=nonet`, `wifi=fail` and the rest of its guide's Wi-Fi options. EmuMD's network is this
+computer's, through slirp: the device is 10.0.2.15, and this computer is 10.0.2.2. md-console's
+EmuMD build points its `HOST` setting at `http://10.0.2.2:8080`, so start
+`tools/dev/content_server.py --port 8080` before a run that fetches; every other script runs with
+the network up and nothing to fetch.
 
 ## A picture on screen as its file says: `check_picture.py`
 
@@ -325,7 +333,9 @@ md-console's content as a catalogue's host would serve it, from this computer, s
 EmuMD can fetch it before anything is hosted: latency, KB/s, a slow first byte and dropped
 connections for every request (`/_knobs` changes them while it runs), and failures for one file by
 a prefix on its path (`/_404/`, `/_500/`, `/_html200/`, `/_truncated/`, `/_stall/`, `/_drop/`,
-`/_slow/`). HTTPS uses a self-signed certificate made on first run
+`/_slow/`, `/_redirect/`, a 302 to the plain path). The firmware asks for fixed paths, so
+`/_knobs?fail=404` (any of those names) makes every plain request fail that way until `fail=`;
+`fail=redirect` sends each to `/_direct/<path>`, which the knob leaves alone. HTTPS uses a self-signed certificate made on first run
 (`tools/dev/builds/content-server-cert/`). Every request is logged with its time, path, status,
 bytes and milliseconds to `tools/dev/logs/content_server.log`, so a prefetch order can be read back.
 

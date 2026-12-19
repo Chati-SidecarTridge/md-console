@@ -1,5 +1,7 @@
-# A letter whose index is not on the card (run with a card without
-# console/INDEX/Q.IDX): faint on the rail, "Getting the list", empty frames.
+# A letter whose index is not on the card and cannot be fetched (run with a
+# card without console/INDEX/Q.IDX, and --md-option wifi=off): faint on the
+# rail, "The list needs Wi-Fi", empty frames, the network's state under the
+# row. fetch-list.exp is the same letter fetched.
 expect hello ST hello #1: machine
 expect session menu: new ST session
 sleep 1

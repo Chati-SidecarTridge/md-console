@@ -5,7 +5,7 @@ scripted and logged, one folder per run.
 Usage: hatari_run.py [--machine st|ste|megast|megaste] [--memsize MB] [--sound] [--record]
                      [--expect FILE] [--parse FILE] [--name NAME]
                      [--trace FLAGS] [--realtime] [--step-time S]
-                     [--firmware FILE.mdfw] [--build] [--sd DIR]
+                     [--firmware FILE.mdfw] [--build] [--sd DIR] [--md-option KEY=VALUE]
 
 The firmware is the host build EmuMD makes of rp/src (emu/README.md):
 build/md-console.mdfw by default, built first with --build. Paths default to
@@ -249,6 +249,9 @@ def main() -> int:
     ap.add_argument("--build", action="store_true", help="build the .mdfw first (mdfw build)")
     ap.add_argument("--sd", type=Path, help="a folder copied as the run's microSD card")
     ap.add_argument("--quiet-firmware", action="store_true", help="leave out the firmware's log")
+    ap.add_argument("--md-option", action="append", default=[], metavar="KEY=VALUE",
+                    help="an EmuMD option, repeatable (wifi=off, wifi=badauth, ...: "
+                         "emu/emumd/docs/GUIDE.md)")
     ap.add_argument("--log-root", type=Path, help="where run folders go (default RUNS)")
     args = ap.parse_args()
 
@@ -295,6 +298,8 @@ def main() -> int:
                 "--avi-file", str(run_dir / "run.avi")]
         if not any(st[0] == "video" for st in steps):
             cmd += ["--avirecord"]
+    for o in args.md_option:
+        cmd += ["--md-option", o]
     if args.trace:
         cmd += ["--trace", args.trace]
     if args.parse:

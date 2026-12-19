@@ -123,12 +123,14 @@ target_sources(${PROJECT_NAME} PRIVATE
         aconfig.c
         audio.c
         commemul.c
+        download.c
         emul.c
         console_input.c
         console_menu.c
         console_content.c
         console_draw.c
         console_layout.c
+        console_net.c
         console_sound.c
         console_ym.c
         ym_ring.c
@@ -141,6 +143,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         gconfig.c
         ikbd.c
         ikbd_demux.c
+        network.c
+        httpc/httpc.c
         hw_config.c
         palette.c
         reset.c
@@ -162,7 +166,14 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     pico_multicore          # Multicore support
     pico_rand               # The tunes' random order
     settings                 # Custom settings library
+    pico_lwip_http           # lwIP's HTTP client, under httpc/
+    pico_cyw43_arch_lwip_poll  # Wi-Fi, lwIP polled from the main loop
 )
+
+# Downloads over HTTP only, for now: httpc.c, download.c and lwipopts.h
+# follow APP_DOWNLOAD_HTTPS (md-microfirmware-template's switch); HTTPS
+# brings mbedTLS and lwIP's larger window and pool.
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_DOWNLOAD_HTTPS=0)
 
 
 # Link custom memmap with reserved memory for ROMs

@@ -19,12 +19,14 @@
 #include "console_draw.h"
 #include "console_input.h"
 #include "console_layout.h"
+#include "console_net.h"
 #include "console_sound.h"
 #include "constants.h"
 #include "debug.h"
 #include "fb.h"
 #include "fb_blit.h"
 #include "fb_chunked.h"
+#include "ff.h"
 #include "ikbd.h"
 #include "palette.h"
 #include "pico/time.h"
@@ -68,6 +70,11 @@ static console_input_t s_input;
 static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
 static int s_li;                      /* the letter in view */
+/* A missing letter's index, fetched while the network is up: the letter on
+ * its way (-1: none), and when each may be tried again after a failure. */
+#define FETCH_RETRY_MS 30000u
+static int s_fetching = -1;
+static uint32_t s_retry_at[CONSOLE_LETTERS];
 static int s_count;                   /* its games (0 when its index is not here) */
 /* The letter's ids and flags, in the cartridge window's free arena
  * (cart_shared.h): RP-only memory the ST never reads. */
@@ -490,7 +497,11 @@ static void draw_rail(void) {
 static void draw_position(void) {
   char text[24];
   if (s_counts[s_li] < 0) {
-    snprintf(text, sizeof text, "Getting the list");
+    snprintf(text, sizeof text, "%s",
+             console_net_state() == CONSOLE_NET_UP ||
+                     console_net_state() == CONSOLE_NET_JOINING
+                 ? "Getting the list"
+                 : "The list needs Wi-Fi");
   } else {
     snprintf(text, sizeof text, "%d of %d", s_count ? s_focus + 1 : 0, s_count);
   }
@@ -663,17 +674,63 @@ static void draw(void) {
   draw_hero();
   draw_rail();
   draw_position();
+  /* Under the row: the tune's credit, or else the network while it is not
+   * up. */
   const char *credit = console_sound_credit();
-  if (credit) {
+  const char *net = console_net_status();
+  if (credit || net) {
     char line[48], text[80];
-    snprintf(text, sizeof text, "Music: %s", credit);
+    if (credit) {
+      snprintf(text, sizeof text, "Music: %s", credit);
+    } else {
+      snprintf(text, sizeof text, "%s", net);
+    }
     fit(line, sizeof line, text, W - 16);
     console_draw_text(line, 8, CREDIT_Y, 1, s_quiet, -1);
   }
 }
 
+/* The letters whose index is not on the card, fetched one at a time while
+ * the network is up, the letter in view first; one that failed waits
+ * FETCH_RETRY_MS. A file that arrives but is not an index is deleted. */
+static void fetch_lists(uint32_t now) {
+  console_fetch_t r = console_net_fetch_result();
+  if (r == CONSOLE_FETCH_BUSY) return;
+  if (s_fetching >= 0 && r != CONSOLE_FETCH_IDLE) {
+    int li = s_fetching;
+    s_fetching = -1;
+    char c = console_rail_letter(li);
+    if (r == CONSOLE_FETCH_DONE) {
+      s_counts[li] = console_index_count(c);
+      if (s_counts[li] < 0) {
+        char path[CONSOLE_PATH_MAX];
+        console_index_path(c, path);
+        f_unlink(path);
+        DPRINTF("menu: the list of %c that arrived is not an index\n", c);
+      } else {
+        DPRINTF("menu: the list of %c arrived, %d games\n", c, s_counts[li]);
+        if (li == s_li) enter_letter(li);
+      }
+    }
+    if (s_counts[li] < 0) s_retry_at[li] = now + FETCH_RETRY_MS;
+  }
+  if (s_fetching >= 0 || console_net_state() != CONSOLE_NET_UP) return;
+  int pick = -1;
+  for (int i = -1; i < CONSOLE_LETTERS && pick < 0; i++) {
+    int li = i < 0 ? s_li : i; /* the letter in view first */
+    if (s_counts[li] < 0 && (int32_t)(now - s_retry_at[li]) >= 0) pick = li;
+  }
+  if (pick < 0) return;
+  char c = console_rail_letter(pick);
+  char host_path[32], path[CONSOLE_PATH_MAX];
+  snprintf(host_path, sizeof host_path, "console/INDEX/%c.IDX", c);
+  console_index_path(c, path);
+  if (console_net_fetch(host_path, path)) s_fetching = pick;
+}
+
 void console_menu_frame(void) {
   uint32_t now = now_ms();
+  fetch_lists(now);
   read_controls(now);
   fade_frame();
   if (s_mode == MODE_PREVIEW) {

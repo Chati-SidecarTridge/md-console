@@ -1,0 +1,50 @@
+/**
+ * File: console_net.h
+ * Description: md-console's network: joins the Wi-Fi network Booster set up
+ *              and fetches files from the content host onto the card, one
+ *              at a time, polled from the main loop. Nothing here waits: a
+ *              join and a download go on across the loop's passes while the
+ *              menu draws its frames and the music plays.
+ */
+#ifndef CONSOLE_NET_H
+#define CONSOLE_NET_H
+
+#include <stdbool.h>
+
+typedef enum {
+  CONSOLE_NET_OFF,     /* no Wi-Fi set up (no network name, or AP mode) */
+  CONSOLE_NET_JOINING, /* joining, or waiting for an address */
+  CONSOLE_NET_UP,      /* joined, with an address */
+  CONSOLE_NET_FAILED,  /* the join failed: console_net_status() says why */
+} console_net_state_t;
+
+typedef enum {
+  CONSOLE_FETCH_IDLE,   /* none asked for, or its result already taken */
+  CONSOLE_FETCH_BUSY,   /* on its way */
+  CONSOLE_FETCH_DONE,   /* on the card under its destination */
+  CONSOLE_FETCH_FAILED, /* not on the card; the destination is untouched */
+} console_fetch_t;
+
+/* Reads the global settings' Wi-Fi and the app's host, brings the Wi-Fi chip
+ * up and starts the join. Call once, after the card is mounted. */
+void console_net_init(void);
+
+/* One pass of the network: lwIP's work, the join's progress, a download's
+ * next piece (at most one card write). Call on every pass of the main loop. */
+void console_net_poll(void);
+
+console_net_state_t console_net_state(void);
+
+/* A line for the screen while the network is not up ("Joining Wi-Fi", "Wi-Fi:
+ * wrong password", ...), or NULL when it is up. */
+const char *console_net_status(void);
+
+/* Starts fetching `path` (relative to the host, "console/INDEX/Q.IDX") to
+ * `dest` on the card (a full path). False if the network is not up, no host
+ * is set, or a fetch is already on its way. */
+bool console_net_fetch(const char *path, const char *dest);
+
+/* The fetch's state; DONE and FAILED are reported once, then IDLE. */
+console_fetch_t console_net_fetch_result(void);
+
+#endif /* CONSOLE_NET_H */

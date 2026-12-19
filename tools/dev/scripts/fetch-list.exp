@@ -1,0 +1,32 @@
+# A letter's list fetched from the content host while the menu runs (run with
+# a card without console/INDEX/Q.IDX, and tools/dev/content_server.py on this
+# computer's port 8080, which the device sees at 10.0.2.2). The Wi-Fi joins,
+# Q's index arrives on the card and the menu counts it; Q then browses.
+# The join races the ST's hello, so the fetch (which needs the network up)
+# is expected after it.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+expect fetching net: fetching http://10.0.2.2:8080/console/INDEX/Q.IDX
+expect fetched net: fetched /console/INDEX/Q.IDX, 784 bytes
+expect arrived menu: the list of Q arrived, 8 games
+sleep 1
+# sixteen letters down from A: Q, now with its games
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect q menu: DOWN at Q 1
+sleep 2
+shot q

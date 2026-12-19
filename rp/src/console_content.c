@@ -16,7 +16,7 @@
 #define TILE_HEADER 16u
 #define PIC_VERSION 2u  /* the ground and quiet colours at bytes 11 and 12 */
 #define TILE_VERSION 2u /* the ghost as a mask */
-#define PATH_MAX_LEN 96
+#define PATH_MAX_LEN CONSOLE_PATH_MAX
 #define TUNE_HEADER 80u
 #define TUNES_MAX 99u
 
@@ -39,7 +39,7 @@ static bool read_at(const char *path, uint32_t offset, void *buf,
   return ok;
 }
 
-static void index_path(char letter, char *path) {
+void console_index_path(char letter, char path[CONSOLE_PATH_MAX]) {
   snprintf(path, PATH_MAX_LEN, "%s/INDEX/%c.IDX", s_folder, letter);
 }
 
@@ -52,7 +52,7 @@ static uint32_t le32(const uint8_t *p) {
 int console_index_count(char letter) {
   char path[PATH_MAX_LEN];
   uint8_t head[INDEX_HEADER];
-  index_path(letter, path);
+  console_index_path(letter, path);
   if (!read_at(path, 0, head, sizeof head)) return -1;
   if (memcmp(head, "MDCI", 4) != 0 || le16(head + 8) != RECORD_BYTES) {
     DPRINTF("content: %s is not an index\n", path);
@@ -63,7 +63,7 @@ int console_index_count(char letter) {
 
 int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max) {
   char path[PATH_MAX_LEN];
-  index_path(letter, path);
+  console_index_path(letter, path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return -1;
   /* Records 4 at a time (384 bytes of core 0's 4 KB stack), one open for
@@ -101,7 +101,7 @@ static void text_field(char *dst, const uint8_t *src, unsigned n) {
 bool console_index_record(char letter, unsigned k, console_game_t *out) {
   char path[PATH_MAX_LEN];
   uint8_t r[RECORD_BYTES];
-  index_path(letter, path);
+  console_index_path(letter, path);
   if (!read_at(path, INDEX_HEADER + k * RECORD_BYTES, r, sizeof r)) return false;
   out->id = le32(r);
   text_field(out->title, r + 4, 40);
