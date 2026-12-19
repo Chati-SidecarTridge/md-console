@@ -16,10 +16,11 @@
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
 #define ACONFIG_PARAM_MUSIC "MUSIC" /* md-console: the music on (M) */
-/* md-console: the content host, a base URL ("http://host:port"); empty, no
- * downloads. In EmuMD, the content server on this computer
- * (tools/dev/content_server.py, port 8080), which the device sees at
- * 10.0.2.2. */
+/* md-console: the content host, a base URL ("http://host:port/path", files
+ * under <base>/console/); empty, no downloads. On the device the published
+ * folder (docs/content-layout.md); in EmuMD the content server on this
+ * computer (tools/dev/content_server.py, port 8080), which the device sees
+ * at 10.0.2.2. */
 #define ACONFIG_PARAM_HOST "HOST"
 /* md-console: the megabytes the cache keeps free on the card */
 #define ACONFIG_PARAM_CACHE_FREE "CACHEFREE"
@@ -44,7 +45,7 @@
 #ifdef EMUMD
 #define ACONFIG_HOST_DEFAULT "http://10.0.2.2:8080"
 #else
-#define ACONFIG_HOST_DEFAULT ""
+#define ACONFIG_HOST_DEFAULT "http://ataristdb.sidecartridge.com/v2"
 #endif
 
 #define ACONFIG_SUCCESS 0
