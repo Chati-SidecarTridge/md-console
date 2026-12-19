@@ -19,12 +19,14 @@
 #include "console_draw.h"
 #include "console_input.h"
 #include "console_layout.h"
+#include "console_net.h"
 #include "console_sound.h"
 #include "constants.h"
 #include "debug.h"
 #include "fb.h"
 #include "fb_blit.h"
 #include "fb_chunked.h"
+#include "ff.h"
 #include "ikbd.h"
 #include "palette.h"
 #include "pico/time.h"
@@ -61,13 +63,48 @@ typedef struct {
   bool missing;
   uint32_t used;
   uint8_t colours[CONSOLE_TILE_BYTES];
-  uint8_t ghost[CONSOLE_TILE_BYTES];
+  uint8_t ghost[CONSOLE_GHOST_BYTES];
 } tile_slot_t;
 
 static console_input_t s_input;
 static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
 static int s_li;                      /* the letter in view */
+/* A missing letter's index, fetched while the network is up: the letter on
+ * its way (-1: none), and when each may be tried again after a failure. */
+#define FETCH_RETRY_MS 30000u
+static int s_fetching = -1;
+static uint32_t s_retry_at[CONSOLE_LETTERS];
+#if defined(_DEBUG) && (_DEBUG != 0)
+/* Debug builds: test downloads from the card's NETTEST.TXT, fetched after the
+ * missing letters, one line each, "host-path card-path" (tools/dev/README.md:
+ * a disk-sized file downloaded while the menu runs). */
+#define DEV_FETCHES 4
+#define DEV_FETCHING CONSOLE_LETTERS /* s_fetching's value for one of them */
+static char s_dev_fetch[DEV_FETCHES][2][CONSOLE_PATH_MAX];
+static int s_dev_count, s_dev_next;
+
+static void load_dev_fetches(void) {
+  char path[CONSOLE_PATH_MAX], text[512];
+  console_content_file_path("NETTEST.TXT", path);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return;
+  UINT got = 0;
+  f_read(&f, text, sizeof text - 1, &got);
+  f_close(&f);
+  text[got] = '\0';
+  for (char *line = strtok(text, "\r\n"); line && s_dev_count < DEV_FETCHES;
+       line = strtok(NULL, "\r\n")) {
+    char *dest = strchr(line, ' ');
+    if (dest == NULL || line[0] == '#') continue;
+    *dest++ = '\0';
+    snprintf(s_dev_fetch[s_dev_count][0], CONSOLE_PATH_MAX, "%s", line);
+    snprintf(s_dev_fetch[s_dev_count][1], CONSOLE_PATH_MAX, "%s", dest);
+    DPRINTF("menu: test fetch %s to %s\n", line, dest);
+    s_dev_count++;
+  }
+}
+#endif
 static int s_count;                   /* its games (0 when its index is not here) */
 /* The letter's ids and flags, in the cartridge window's free arena
  * (cart_shared.h): RP-only memory the ST never reads. */
@@ -118,10 +155,13 @@ static bool s_disks_logged;
 #define STAND_IN_DISK_MS 2000u
 
 static const char *const k_names[] = {"UP", "DOWN", "LEFT", "RIGHT", "FIRE"};
-/* Until a picture brings its own: greys, white at 15. */
+/* Until a picture brings its own: greys, white at 15, with the ground and
+ * quiet colours the server's rule picks for them (the darkest, and the one
+ * nearest mid-brightness). */
 static const uint16_t k_grey[16] = {0x000, 0x111, 0x222, 0x333, 0x444, 0x555,
                                     0x666, 0x222, 0x333, 0x444, 0x555, 0x666,
                                     0x111, 0x222, 0x333, 0x777};
+static const console_roles_t k_grey_roles = {.ground = 0, .quiet = 3};
 
 static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 
@@ -141,10 +181,11 @@ static void enter_letter(int li) {
 }
 
 /* The picture's palette, what the screen shows once a fade ends. */
-static void set_palette(const uint16_t *p) {
+static void set_palette(const uint16_t *p, const console_roles_t *roles) {
   memcpy(s_palette, p, sizeof s_palette);
   s_palette[15] = 0x777;
-  console_palette_roles(s_palette, &s_ground, &s_quiet);
+  s_ground = roles->ground;
+  s_quiet = roles->quiet;
 }
 
 /* The picture's palette from this frame on. */
@@ -171,7 +212,7 @@ static void show_game(int k) {
   if (k < 0 || k >= s_count) {
     if (s_has_shown) {
       s_has_shown = false;
-      set_palette(k_grey);
+      set_palette(k_grey, &k_grey_roles);
     }
     return;
   }
@@ -179,10 +220,15 @@ static void show_game(int k) {
   if (!console_index_record(letter(), (unsigned)k, &s_shown)) return;
   s_has_shown = true;
   uint16_t pal[16];
+  console_roles_t roles;
   s_hero_picture = (s_shown.flags & CONSOLE_HAS_TITLE) &&
                    console_picture_load(s_shown.id, "PIC", HERO_FIRST_ROW,
-                                        HERO_ROWS, s_hero, pal);
-  set_palette(s_hero_picture ? pal : k_grey);
+                                        HERO_ROWS, s_hero, pal, &roles);
+  if (s_hero_picture) {
+    set_palette(pal, &roles);
+  } else {
+    set_palette(k_grey, &k_grey_roles);
+  }
   DPRINTF("menu: hero %s (%08lX)%s\n", s_shown.title, (unsigned long)s_shown.id,
           s_hero_picture ? "" : ", no picture");
 }
@@ -217,7 +263,10 @@ void console_menu_init(void) {
     s_counts[i] = console_index_count(console_rail_letter(i));
     if (first < 0 && s_counts[i] > 0) first = i;
   }
-  set_palette(k_grey);
+  set_palette(k_grey, &k_grey_roles);
+#if defined(_DEBUG) && (_DEBUG != 0)
+  load_dev_fetches();
+#endif
   /* Start at A when it is there, else at the first letter that is. */
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   show_game(s_focus);
@@ -481,7 +530,11 @@ static void draw_rail(void) {
 static void draw_position(void) {
   char text[24];
   if (s_counts[s_li] < 0) {
-    snprintf(text, sizeof text, "Getting the list");
+    snprintf(text, sizeof text, "%s",
+             console_net_state() == CONSOLE_NET_UP ||
+                     console_net_state() == CONSOLE_NET_JOINING
+                 ? "Getting the list"
+                 : "The list needs Wi-Fi");
   } else {
     snprintf(text, sizeof text, "%d of %d", s_count ? s_focus + 1 : 0, s_count);
   }
@@ -500,10 +553,15 @@ static void draw_position(void) {
 static void show_shot(int k) {
   uint32_t id = strcmp(s_shot_kind[k], "MNU") == 0 ? s_shown.menu_id : s_shown.id;
   uint16_t pal[16];
+  console_roles_t roles;
   s_shot = k;
   s_shot_loaded = console_picture_load(id, s_shot_kind[k], 0, CONSOLE_PIC_H,
-                                       s_mem.picture, pal);
-  set_palette(s_shot_loaded ? pal : k_grey);
+                                       s_mem.picture, pal, &roles);
+  if (s_shot_loaded) {
+    set_palette(pal, &roles);
+  } else {
+    set_palette(k_grey, &k_grey_roles);
+  }
 }
 
 static void enter_preview(uint32_t now) {
@@ -649,17 +707,76 @@ static void draw(void) {
   draw_hero();
   draw_rail();
   draw_position();
+  /* Under the row: the tune's credit, or else the network while it is not
+   * up. */
   const char *credit = console_sound_credit();
-  if (credit) {
+  const char *net = console_net_status();
+  if (credit || net) {
     char line[48], text[80];
-    snprintf(text, sizeof text, "Music: %s", credit);
+    if (credit) {
+      snprintf(text, sizeof text, "Music: %s", credit);
+    } else {
+      snprintf(text, sizeof text, "%s", net);
+    }
     fit(line, sizeof line, text, W - 16);
     console_draw_text(line, 8, CREDIT_Y, 1, s_quiet, -1);
   }
 }
 
+/* The letters whose index is not on the card, fetched one at a time while
+ * the network is up, the letter in view first; one that failed waits
+ * FETCH_RETRY_MS. A file that arrives but is not an index is deleted. */
+static void fetch_lists(uint32_t now) {
+  console_fetch_t r = console_net_fetch_result();
+  if (r == CONSOLE_FETCH_BUSY) return;
+  if (s_fetching >= 0 && r != CONSOLE_FETCH_IDLE) {
+    int li = s_fetching;
+    s_fetching = -1;
+#if defined(_DEBUG) && (_DEBUG != 0)
+    if (li == DEV_FETCHING) return; /* console_net logged it */
+#endif
+    char c = console_rail_letter(li);
+    if (r == CONSOLE_FETCH_DONE) {
+      s_counts[li] = console_index_count(c);
+      if (s_counts[li] < 0) {
+        char path[CONSOLE_PATH_MAX];
+        console_index_path(c, path);
+        f_unlink(path);
+        DPRINTF("menu: the list of %c that arrived is not an index\n", c);
+      } else {
+        DPRINTF("menu: the list of %c arrived, %d games\n", c, s_counts[li]);
+        if (li == s_li) enter_letter(li);
+      }
+    }
+    if (s_counts[li] < 0) s_retry_at[li] = now + FETCH_RETRY_MS;
+  }
+  if (s_fetching >= 0 || console_net_state() != CONSOLE_NET_UP) return;
+  int pick = -1;
+  for (int i = -1; i < CONSOLE_LETTERS && pick < 0; i++) {
+    int li = i < 0 ? s_li : i; /* the letter in view first */
+    if (s_counts[li] < 0 && (int32_t)(now - s_retry_at[li]) >= 0) pick = li;
+  }
+#if defined(_DEBUG) && (_DEBUG != 0)
+  if (pick < 0 && s_dev_next < s_dev_count) {
+    if (console_net_fetch(s_dev_fetch[s_dev_next][0],
+                          s_dev_fetch[s_dev_next][1])) {
+      s_fetching = DEV_FETCHING;
+      s_dev_next++;
+    }
+    return;
+  }
+#endif
+  if (pick < 0) return;
+  char c = console_rail_letter(pick);
+  char host_path[32], path[CONSOLE_PATH_MAX];
+  snprintf(host_path, sizeof host_path, "console/INDEX/%c.IDX", c);
+  console_index_path(c, path);
+  if (console_net_fetch(host_path, path)) s_fetching = pick;
+}
+
 void console_menu_frame(void) {
   uint32_t now = now_ms();
+  fetch_lists(now);
   read_controls(now);
   fade_frame();
   if (s_mode == MODE_PREVIEW) {

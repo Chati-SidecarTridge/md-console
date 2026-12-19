@@ -23,8 +23,15 @@ Failures for one file, by a prefix on its path (any served path):
   /_stall/<path>      the headers and a little of the body, then nothing until the client gives up
   /_drop/<path>       the connection closed halfway through the body
   /_slow/<path>       the file at 4 KB/s, whatever --kbps says
+  /_redirect/<path>   302 to /<path> (a host-relative Location)
+  /_chunked/<path>    the file with Transfer-Encoding: chunked (a client that saves the body
+                      as it comes must refuse it, or the framing ends up in the file)
+  /_direct/<path>     the file as it is, whatever the fail knob says
 
   /_knobs?latency=250&kbps=150&first_byte=0&drop=0.1   change the knobs (any of them); answers them
+  /_knobs?fail=404     every request without a prefix fails as that prefix would (404, 500,
+                       html200, truncated, stall, drop, slow, chunked, redirect: a redirect goes to
+                       /_direct/<path>); fail= (empty) ends it. For a client whose paths are fixed.
   /_knobs                                              answers the knobs as they are
 
 HTTPS (--https-port, 0 off) uses a self-signed certificate made with openssl on first run, in
@@ -52,7 +59,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 LOG = HERE / "logs" / "content_server.log"
 CERT_DIR = HERE / "builds" / "content-server-cert"
-FAILURES = ("_404", "_500", "_html200", "_truncated", "_stall", "_drop", "_slow")
+FAILURES = ("_404", "_500", "_html200", "_truncated", "_stall", "_drop", "_slow", "_redirect",
+            "_chunked", "_direct")
 HTML_ERROR = (b"<!DOCTYPE html><html><head><title>Sign in</title></head>"
               b"<body><h1>Please sign in to the network</h1></body></html>\n")
 LOG_LOCK = threading.Lock()
@@ -61,6 +69,7 @@ LOG_LOCK = threading.Lock()
 class Knobs:
     def __init__(self, latency_ms=0, kbps=0, first_byte_ms=0, drop_rate=0.0):
         self.latency_ms, self.kbps, self.first_byte_ms, self.drop_rate = latency_ms, kbps, first_byte_ms, drop_rate
+        self.fail = ""
         self.lock = threading.Lock()
 
     def set(self, query: dict) -> None:
@@ -69,11 +78,16 @@ class Knobs:
             if "kbps" in query: self.kbps = int(query["kbps"][0])
             if "first_byte" in query: self.first_byte_ms = int(query["first_byte"][0])
             if "drop" in query: self.drop_rate = float(query["drop"][0])
+            if "fail" in query:
+                name = query.get("fail", [""])[0]
+                if name and f"_{name}" not in FAILURES:
+                    raise ValueError(f"unknown failure: {name}")
+                self.fail = name
 
     def text(self) -> bytes:
         with self.lock:
             return (f"latency={self.latency_ms} kbps={self.kbps} first_byte={self.first_byte_ms} "
-                    f"drop={self.drop_rate}\n").encode()
+                    f"drop={self.drop_rate} fail={self.fail}\n").encode()
 
 
 def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
@@ -126,19 +140,36 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
             url = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(url.path).lstrip("/")
             if path == "_knobs":
-                knobs.set(urllib.parse.parse_qs(url.query))
+                query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+                try:
+                    knobs.set(query)
+                except ValueError as e:
+                    return self.plain(400, f"{e}\n".encode(), "text/plain", started)
                 return self.plain(200, knobs.text(), "text/plain", started)
             with knobs.lock:
                 latency, kbps, first, drop = knobs.latency_ms, knobs.kbps, knobs.first_byte_ms, knobs.drop_rate
+                fail = knobs.fail
             if latency:
                 time.sleep(latency / 1000)
             failure = None
             head, _, rest = path.partition("/")
             if head in FAILURES:
                 failure, path = head, rest
+            elif fail:
+                failure = f"_{fail}"
+            if failure == "_direct":
+                failure = None
             file = (root / path).resolve()
             if root not in file.parents and file != root or not file.is_file():
                 return self.plain(404, b"<html><body>404 Not Found</body></html>\n", "text/html", started)
+            if failure == "_redirect":
+                target = "/" + path if head == "_redirect" else "/_direct/" + path
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return self.log(302, 0, started)
             if failure == "_404":
                 return self.plain(404, b"<html><body>404 Not Found</body></html>\n", "text/html", started)
             if failure == "_500":
@@ -146,6 +177,17 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
             if failure == "_html200":
                 return self.plain(200, HTML_ERROR, "text/html", started)
             data = file.read_bytes()
+            if failure == "_chunked":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for i in range(0, len(data), 512):
+                    piece = data[i:i + 512]
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+                self.wfile.write(b"0\r\n\r\n")
+                return self.log(200, len(data), started)
             self.headers_only(200, len(data), "application/octet-stream")
             if failure == "_stall":
                 self.wfile.write(data[:min(len(data), 512)]); self.wfile.flush()

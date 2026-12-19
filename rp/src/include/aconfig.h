@@ -16,6 +16,16 @@
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
 #define ACONFIG_PARAM_MUSIC "MUSIC" /* md-console: the music on (M) */
+/* md-console: the content host, a base URL ("http://host:port"); empty, no
+ * downloads. In EmuMD, the content server on this computer
+ * (tools/dev/content_server.py, port 8080), which the device sees at
+ * 10.0.2.2. */
+#define ACONFIG_PARAM_HOST "HOST"
+#ifdef EMUMD
+#define ACONFIG_HOST_DEFAULT "http://10.0.2.2:8080"
+#else
+#define ACONFIG_HOST_DEFAULT ""
+#endif
 
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1

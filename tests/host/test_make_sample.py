@@ -71,8 +71,9 @@ class Pictures(unittest.TestCase):
                 self.assertEqual(pal[ind[y * 320 + x]], picture(x, y, 10), (x, y))
         blob = ms.pic_bytes(ind, pal, seen)
         self.assertEqual(len(blob), 16 + 32 + 32000)
-        magic, version, w, h, used = struct.unpack("<4sHHHB", blob[:11])
-        self.assertEqual((magic, version, w, h, used), (b"MDCP", 1, 320, 200, 11))
+        magic, version, w, h, used, ground, quiet = struct.unpack("<4sHHHBBB", blob[:13])
+        self.assertEqual((magic, version, w, h, used), (b"MDCP", 2, 320, 200, 11))
+        self.assertEqual((ground, quiet), ms.palette_roles(pal))
         words = struct.unpack("<16H", blob[16:48])
         self.assertEqual(words[15], 0x777)
         # the RP's reading: the left pixel in the high nibble, a palette word per index
@@ -119,12 +120,40 @@ class Pictures(unittest.TestCase):
         screenshot(png, 8)
         ind, pal, _ = ms.st_screen(png)
         blob = ms.tile_bytes(ind, pal)
-        self.assertEqual(len(blob), 16 + 1280 + 1280)
-        self.assertEqual(blob[:4], b"MDCT")
-        ghost = blob[16 + 1280:]
-        levels = {v for b in ghost for v in (b >> 4, b & 15)}
-        self.assertEqual(min(levels), 0)
-        self.assertEqual(max(levels), 15)
+        self.assertEqual(len(blob), 16 + 1280 + 320)
+        self.assertEqual(blob[:6], b"MDCT" + struct.pack("<H", 2))
+        mask = blob[16 + 1280:]
+        bits = [(mask[k // 8] >> (7 - k % 8)) & 1 for k in range(64 * 40)]
+        self.assertIn(0, bits)
+        self.assertIn(1, bits)
+
+    def test_ghost_mask(self):
+        # the darkest level is all ground but the dither's lowest threshold, the brightest all quiet
+        dark = ms.ghost_mask([0] * (64 * 40))
+        self.assertEqual(sum(bin(b).count("1") for b in dark), 64 * 40 // 16)
+        self.assertEqual(ms.ghost_mask([15] * (64 * 40)), b"\xff" * 320)
+        # the left pixel in bit 7, the dither's threshold at (x % 4, y % 4)
+        one = [0] * (64 * 40)
+        one[1] = 15
+        # (0, 0) and (4, 0) have threshold 0, so even level 0 lights them
+        self.assertEqual(ms.ghost_mask(one)[0], 0x80 | 0x40 | 0x08)
+        # a level lights the dither cells below it: 29 g + 30 > 30 bayer
+        for g in range(16):
+            row = ms.ghost_mask([g] * (64 * 40))[:1]
+            cells = [x for x in range(4) if row[0] & (0x80 >> x)]
+            self.assertEqual(cells, [x for x in range(4) if 29 * g + 30 > 30 * ms.BAYER[x]], g)
+
+    def test_palette_roles(self):
+        # the RP's own grey palette (console_menu.c's k_grey) uses ground 0 and quiet 3
+        grey = [(v, v, v) for v in (0, 1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 1, 2, 3, 7)]
+        self.assertEqual(ms.palette_roles(grey), (0, 3))
+        # the darkest of 1..14 beats 0; white (15) is never quiet
+        pal = [(1, 1, 1)] + [(7, 7, 7)] * 14 + [(7, 7, 7)]
+        pal[9] = (0, 0, 0)
+        pal[4] = (3, 3, 3)
+        self.assertEqual(ms.palette_roles(pal), (9, 4))
+        # every entry the ground's colour: no quiet but white
+        self.assertEqual(ms.palette_roles([(0, 0, 0)] * 15 + [(7, 7, 7)]), (0, 15))
 
 
 class Index(unittest.TestCase):

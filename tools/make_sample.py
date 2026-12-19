@@ -22,13 +22,19 @@ Layout of OUT/console (8.3 names, little-endian numbers, text in the font's ASCI
                        Multi-device, 8 title picture, 16 play picture, 32 crackers' menu picture
                    92  u32 menu id (crc32 of the menu disk's name)
   GAME/<id>.PIC   the title screen, GAME/<id>.PLY a play screen, MENU/<menu id>.MNU the crackers'
-                  menu: a 16-byte header ("MDCP", u16 version, u16 width 320, u16 height 200,
-                  u8 colours used, padding), 16 palette words (ST 0RGB, 3 bits a channel), then
+                  menu: a 16-byte header ("MDCP", u16 version 2, u16 width 320, u16 height 200,
+                  u8 colours used, u8 ground, u8 quiet, padding), 16 palette words (ST 0RGB, 3 bits a channel), then
                   320x200 at 4 bits a pixel, the left pixel in the high nibble (32,048 bytes in all).
-                  Colours on the ST's 512, at most 16, white at index 15 (D-12).
-  GAME/<id>.TIL   the 64x40 tile: a 16-byte header ("MDCT", u16 version, u16 64, u16 40), 64x40
+                  Colours on the ST's 512, at most 16, white at index 15 (D-12). Ground is the
+                  darkest entry of 1..14 (0 unless one is darker), quiet the entry of 0..14
+                  closest to mid-brightness that is not the ground's colour (15 if none): the
+                  menu's two colours over the picture, chosen here so the RP does not.
+  GAME/<id>.TIL   the 64x40 tile: a 16-byte header ("MDCT", u16 version 2, u16 64, u16 40), 64x40
                   palette indices of the title picture's palette at 4 bits a pixel, then the
-                  ghost's brightness at 4 bits a pixel (0..15, stretched to the tile's own range).
+                  ghost: 64x40 bits, a row of 8 bytes, the left pixel in bit 7, set where the RP
+                  draws the screen's quiet colour and clear for its ground. The ghost is the
+                  tile's brightness (0..15, stretched to the tile's own range) through a 4x4
+                  ordered dither: set when 29 g + 30 > 30 bayer[y % 4][x % 4].
   MUSIC/<n>.YMR   a tune: a 80-byte header ("MDCY", u16 version, u16 rate 50, u32 frames, u32 loop
                   frame, name[32], author[32]) then 14 YM registers a frame (register 13 = 255:
                   no write).
@@ -51,6 +57,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 VERSION = 1
+PIC_VERSION = 2  # the ground and quiet colours in the header
+TIL_VERSION = 2  # the ghost as a dithered mask
+BAYER = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 GROUPS = {"AUTOMATION": "Automation", "DBUG": "D-Bug", "MEDWAY": "Medway Boys",
           "POMPEY": "Pompey Pirates", "ADRENALIN": "Adrenalin", "CYNX": "Cynix",
           "KLAPAUZIUS": "Klapauzius", "SUPERIOR": "Superior", "FOF": "Flame of Finland"}
@@ -165,8 +174,32 @@ def palette_words(pal) -> bytes:
     return b"".join(struct.pack("<H", (r << 8) | (g << 4) | b) for r, g, b in pal)
 
 
+def st_luma(c) -> int:
+    """Brightness of an ST colour (3 bits a channel), 0..1000, in integers."""
+    return (299 * c[0] + 587 * c[1] + 114 * c[2]) // 7
+
+
+def palette_roles(pal) -> tuple[int, int]:
+    """The menu's ground (the darkest of entries 1..14, else 0) and quiet colour (the entry of 0..14
+    nearest mid-brightness, 110 of 255, whose colour is not the ground's; 15 if none)."""
+    dark = 0
+    for k in range(1, 15):
+        if st_luma(pal[k]) < st_luma(pal[dark]):
+            dark = k
+    best, best_gap = 15, None
+    for k in range(15):
+        if tuple(pal[k]) == tuple(pal[dark]):
+            continue
+        gap = abs(st_luma(pal[k]) - 431)
+        if best_gap is None or gap < best_gap:
+            best, best_gap = k, gap
+    return dark, best
+
+
 def pic_bytes(indices, pal, colours: int) -> bytes:
-    head = b"MDCP" + struct.pack("<HHHB", VERSION, 320, 200, min(colours, 255)) + b"\0" * 5
+    ground, quiet = palette_roles(pal)
+    head = b"MDCP" + struct.pack("<HHHBBB", PIC_VERSION, 320, 200, min(colours, 255), ground,
+                                 quiet) + b"\0" * 3
     return head + palette_words(pal) + pack4(indices)
 
 
@@ -189,8 +222,18 @@ def tile_bytes(indices, pal) -> bytes:
     ls = [luma(pal[k]) for k in tile]
     lo, hi = min(ls), max(ls)
     ghost = [min(15, round(15 * ((v - lo) / max(1.0, hi - lo)) ** 0.6)) for v in ls]
-    head = b"MDCT" + struct.pack("<HHH", VERSION, 64, 40) + b"\0" * 6
-    return head + pack4(tile) + pack4(ghost)
+    head = b"MDCT" + struct.pack("<HHH", TIL_VERSION, 64, 40) + b"\0" * 6
+    return head + pack4(tile) + ghost_mask(ghost)
+
+
+def ghost_mask(ghost) -> bytes:
+    """The ghost's brightness through the 4x4 ordered dither, a bit a pixel, the left in bit 7."""
+    out = bytearray(64 * 40 // 8)
+    for y in range(40):
+        for x in range(64):
+            if 29 * ghost[y * 64 + x] + 30 > 30 * BAYER[(y & 3) * 4 + (x & 3)]:
+                out[(y * 64 + x) // 8] |= 0x80 >> (x & 7)
+    return bytes(out)
 
 
 # ---- Tunes (.ym: LHA -lh5- around YM5!/YM6!, or the old YM2!/YM3! dumps) ----------------------

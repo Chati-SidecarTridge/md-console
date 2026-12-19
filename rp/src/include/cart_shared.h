@@ -278,7 +278,7 @@
  * Cost / benefit:
  *   - m68k saves ~4 cyc/iter * 571 iters = ~2284 cyc / VBL (~285 us)
  *   - m68k boot adds one `lea (FB_CHUNK_COVERED)(a5), a5` per VBL (~12 cyc)
- *   - RP adds ~120 us / frame for the scratch->cart-FB reverse memcpy
+ *   - RP adds ~120 us / frame for the planes->cart-FB reverse memcpy
  *   - Net: ~285 us VBL slack reclaimed on the m68k side
  */
 #define CART_FB_CHUNK_BYTES           48   /* size of one m68k MOVEM-burst group (12 longwords; A0 and A7 omitted -- A0 is the dedicated Timer-B audio pointer, A7 is the SP) */

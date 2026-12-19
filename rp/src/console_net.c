@@ -1,0 +1,209 @@
+/**
+ * File: console_net.c
+ * Description: md-console's network (console_net.h): the Wi-Fi join as a
+ *              state machine checked on every pass of the main loop, lwIP
+ *              polled from there (pico_cyw43_arch_lwip_poll), and downloads
+ *              through download.c, whose body goes to the card one chunk
+ *              per pass.
+ */
+#include "console_net.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "aconfig.h"
+#include "debug.h"
+#include "download.h"
+#include "ff.h"
+#include "gconfig.h"
+#include "network.h"
+#include "pico/stdlib.h"
+
+/* A join gets this long to reach an address, and is started again this many
+ * times after a failure that may pass (no answer, no such network yet); a
+ * wrong password is final. */
+#define JOIN_TIMEOUT_MS 30000u
+#define JOIN_ATTEMPTS 3
+/* While up, the link is looked at once a second. */
+#define LINK_CHECK_MS 1000u
+/* The card writes a download may take in one pass of the main loop, after
+ * the frame is published: a guess that leaves the next frame its drawing
+ * time (a 4 KB write blocked about 16 ms on the device), to be measured at
+ * the release gate. At least one piece of two sectors goes each pass. */
+#define WRITE_BUDGET_US 5000u
+
+static console_net_state_t s_state = CONSOLE_NET_OFF;
+static const char *s_status = "No Wi-Fi set up";
+static int s_attempt;
+static absolute_time_t s_deadline;
+static absolute_time_t s_next_check;
+static char s_ssid[MAX_SSID_LENGTH];
+static char s_host[DOWNLOAD_BUFFLINE_SIZE];
+
+static console_fetch_t s_fetch = CONSOLE_FETCH_IDLE;
+static char s_url[DOWNLOAD_URL_SIZE];
+static char s_dest[DOWNLOAD_BUFFLINE_SIZE];
+
+static void set_state(console_net_state_t state, const char *status) {
+  s_state = state;
+  s_status = status;
+}
+
+static bool start_join(void) {
+  s_attempt++;
+  int err = network_wifiStaConnect();
+  if (err != NETWORK_WIFI_STA_CONN_OK) {
+    DPRINTF("net: cannot start joining %s (%d)\n", s_ssid, err);
+    set_state(CONSOLE_NET_FAILED, "Wi-Fi did not start");
+    return false;
+  }
+  DPRINTF("net: joining %s (attempt %d)\n", s_ssid, s_attempt);
+  set_state(CONSOLE_NET_JOINING, "Joining Wi-Fi");
+  s_deadline = make_timeout_time_ms(JOIN_TIMEOUT_MS);
+  return true;
+}
+
+void console_net_init(void) {
+  SettingsConfigEntry *host =
+      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
+  snprintf(s_host, sizeof s_host, "%s", host ? host->value : "");
+  /* A trailing slash would double the one each path starts after. */
+  size_t n = strlen(s_host);
+  while (n > 0 && s_host[n - 1] == '/') s_host[--n] = '\0';
+
+  SettingsConfigEntry *mode =
+      settings_find_entry(gconfig_getContext(), PARAM_WIFI_MODE);
+  SettingsConfigEntry *ssid =
+      settings_find_entry(gconfig_getContext(), PARAM_WIFI_SSID);
+  snprintf(s_ssid, sizeof s_ssid, "%s", ssid ? ssid->value : "");
+  int wifi_mode = mode ? atoi(mode->value) : WIFI_MODE_AP;
+#ifdef EMUMD
+  /* EmuMD's stand-in for Booster's first run names a network ("EmuMD") but
+   * leaves the mode at its default, 0; Booster stores station (1) when it
+   * saves a network. */
+  if (s_ssid[0] != '\0') wifi_mode = WIFI_MODE_STA;
+#endif
+  if (wifi_mode != WIFI_MODE_STA || s_ssid[0] == '\0') {
+    DPRINTF("net: no Wi-Fi set up\n");
+    set_state(CONSOLE_NET_OFF, "No Wi-Fi set up");
+    return;
+  }
+  if (network_wifiInit(WIFI_MODE_STA) != 0) {
+    DPRINTF("net: the Wi-Fi chip did not start\n");
+    set_state(CONSOLE_NET_FAILED, "Wi-Fi did not start");
+    return;
+  }
+  DPRINTF("net: host %s\n", s_host[0] ? s_host : "(none)");
+  s_attempt = 0;
+  start_join();
+}
+
+/* The join, looked at on every pass until it ends. */
+static void poll_join(void) {
+  wifi_sta_conn_status_t status = network_wifiConnStatus(NULL, 0);
+  if (status == CONNECTED_WIFI_IP) {
+    ip_addr_t ip = network_getCurrentIp();
+    DPRINTF("net: up, %s\n", ipaddr_ntoa(&ip));
+    set_state(CONSOLE_NET_UP, NULL);
+    s_next_check = make_timeout_time_ms(LINK_CHECK_MS);
+    return;
+  }
+  const char *why = NULL;
+  bool final = false;
+  if (status == BADAUTH_ERROR) {
+    why = "Wi-Fi: wrong password";
+    final = true;
+  } else if (status == CONNECT_FAILED_ERROR) {
+    why = "Wi-Fi: network not found";
+  } else if (status == GENERIC_ERROR) {
+    why = "Wi-Fi: the join failed";
+  } else if (absolute_time_diff_us(get_absolute_time(), s_deadline) <= 0) {
+    why = "Wi-Fi: no answer";
+  }
+  if (why == NULL) return; /* still joining */
+  DPRINTF("net: %s, %s\n", s_ssid, why);
+  if (!final && s_attempt < JOIN_ATTEMPTS) {
+    start_join();
+    return;
+  }
+  set_state(CONSOLE_NET_FAILED, why);
+}
+
+/* While up: the link, once a second. A link lost is joined again. */
+static void poll_link(void) {
+  if (absolute_time_diff_us(get_absolute_time(), s_next_check) > 0) return;
+  s_next_check = make_timeout_time_ms(LINK_CHECK_MS);
+  if (network_wifiConnStatus(NULL, 0) == CONNECTED_WIFI_IP) return;
+  DPRINTF("net: the link to %s was lost\n", s_ssid);
+  s_attempt = 0;
+  start_join();
+}
+
+static void poll_fetch(void) {
+  download_poll_t r = download_poll();
+  if (r == DOWNLOAD_POLL_CONTINUE) return;
+  download_err_t err = download_finish();
+  if (r == DOWNLOAD_POLL_COMPLETED && err == DOWNLOAD_OK) {
+    err = download_confirm();
+  }
+  if (err != DOWNLOAD_OK) {
+    DPRINTF("net: fetch failed, %s (error %d, HTTP %d)\n", s_url, err,
+            download_getHttpStatus());
+    s_fetch = CONSOLE_FETCH_FAILED;
+    return;
+  }
+  FILINFO fi;
+  unsigned long size = f_stat(s_dest, &fi) == FR_OK ? (unsigned long)fi.fsize : 0;
+  download_stats_t st;
+  download_getStats(&st);
+  unsigned long ms = st.elapsedUs / 1000u;
+  DPRINTF("net: fetched %s, %lu bytes\n", s_dest, size);
+  DPRINTF("net: %lu ms, %lu KB/s, %lu writes, %lu ms writing, longest %lu us\n",
+          ms, ms ? (unsigned long)(st.bytes / ms) : 0ul,
+          (unsigned long)st.writes, (unsigned long)(st.writeUs / 1000u),
+          (unsigned long)st.longestWriteUs);
+  s_fetch = CONSOLE_FETCH_DONE;
+}
+
+void console_net_poll(void) {
+  if (s_state == CONSOLE_NET_OFF) return;
+  network_safePoll();
+  if (s_state == CONSOLE_NET_JOINING) poll_join();
+  if (s_state == CONSOLE_NET_UP && s_fetch != CONSOLE_FETCH_BUSY) poll_link();
+  if (s_fetch == CONSOLE_FETCH_BUSY) poll_fetch();
+}
+
+console_net_state_t console_net_state(void) { return s_state; }
+
+const char *console_net_status(void) { return s_status; }
+
+bool console_net_fetch(const char *path, const char *dest) {
+  if (s_state != CONSOLE_NET_UP || s_host[0] == '\0' ||
+      s_fetch == CONSOLE_FETCH_BUSY) {
+    return false;
+  }
+  snprintf(s_url, sizeof s_url, "%s/%s", s_host, path);
+  snprintf(s_dest, sizeof s_dest, "%s", dest);
+  download_setFilepath(s_url);
+  download_setDestination(s_dest);
+  download_setWriteBudget(WRITE_BUDGET_US);
+  DPRINTF("net: fetching %s\n", s_url);
+  if (download_start() != DOWNLOAD_OK) {
+    DPRINTF("net: fetch did not start, %s (error %d)\n", s_url,
+            download_getError());
+    download_finish();
+    s_fetch = CONSOLE_FETCH_FAILED;
+    return true; /* its failure is reported as a result */
+  }
+  s_fetch = CONSOLE_FETCH_BUSY;
+  return true;
+}
+
+console_fetch_t console_net_fetch_result(void) {
+  console_fetch_t r = s_fetch;
+  if (r == CONSOLE_FETCH_DONE || r == CONSOLE_FETCH_FAILED) {
+    s_fetch = CONSOLE_FETCH_IDLE;
+  }
+  return r;
+}

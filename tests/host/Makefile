@@ -15,7 +15,9 @@ PYTHON ?= python3
 REPO := ../..
 BUILD := build
 
-CFLAGS := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unknown-pragmas \
+# GNU C11, the firmware's own dialect (the Pico SDK's default): with -std=c11
+# glibc declares no POSIX extras, and network_parse.c uses strnlen().
+CFLAGS := -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-unknown-pragmas \
           -fsanitize=address,undefined -fno-omit-frame-pointer \
           -fno-sanitize-recover=undefined \
           -I shim -I $(REPO)/rp/src/include

@@ -45,7 +45,9 @@ palette index 0–15) and call **`fb_publish()` once per frame**. The
 firmware does the chunky→planar conversion and a tear-free, VBL-synced
 hand-off to the ST at 50 Hz. No m68k assembly, no bus timing, no
 double-buffering. `fb_publish()` blocks on the ST's VBL, so one call per
-loop paces the app to 50 Hz.
+loop paces the app to 50 Hz. The conversion is in place: after
+`fb_publish()` the buffer holds the frame's planes, not its pixels, so
+**draw every frame whole** before publishing it.
 
 `README.md` is the human guide; `CLAUDE.md` is the architecture
 deep-dive; `examples/hello_text/` is a minimal working app and
@@ -155,7 +157,7 @@ while (true) {
 - **RAM is the binding limit.** `.bss` + heap must not grow past
   `0x20030000` (the m68k cart-ROM mirror). A large `static` array can
   push past it and silently corrupt the m68k code → the ST runs garbage
-  / looks "rolled back". The framebuffer buffers already use ~96 KB.
+  / looks "rolled back". The chunky buffer already uses 64 KB.
   Big lookup tables / textures should stay `const` (flash), not RAM.
 - **Build:** `./build.sh <board> <build_type> <uuid>`. Build with the
   dev UUID `44444444-4444-4444-8444-444444444444` (the placeholder in

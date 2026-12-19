@@ -14,7 +14,9 @@
 #define RECORD_BYTES 96u
 #define PIC_HEADER 16u
 #define TILE_HEADER 16u
-#define PATH_MAX_LEN 96
+#define PIC_VERSION 2u  /* the ground and quiet colours at bytes 11 and 12 */
+#define TILE_VERSION 2u /* the ghost as a mask */
+#define PATH_MAX_LEN CONSOLE_PATH_MAX
 #define TUNE_HEADER 80u
 #define TUNES_MAX 99u
 
@@ -37,7 +39,11 @@ static bool read_at(const char *path, uint32_t offset, void *buf,
   return ok;
 }
 
-static void index_path(char letter, char *path) {
+void console_content_file_path(const char *name, char path[CONSOLE_PATH_MAX]) {
+  snprintf(path, PATH_MAX_LEN, "%s/%s", s_folder, name);
+}
+
+void console_index_path(char letter, char path[CONSOLE_PATH_MAX]) {
   snprintf(path, PATH_MAX_LEN, "%s/INDEX/%c.IDX", s_folder, letter);
 }
 
@@ -50,7 +56,7 @@ static uint32_t le32(const uint8_t *p) {
 int console_index_count(char letter) {
   char path[PATH_MAX_LEN];
   uint8_t head[INDEX_HEADER];
-  index_path(letter, path);
+  console_index_path(letter, path);
   if (!read_at(path, 0, head, sizeof head)) return -1;
   if (memcmp(head, "MDCI", 4) != 0 || le16(head + 8) != RECORD_BYTES) {
     DPRINTF("content: %s is not an index\n", path);
@@ -61,7 +67,7 @@ int console_index_count(char letter) {
 
 int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max) {
   char path[PATH_MAX_LEN];
-  index_path(letter, path);
+  console_index_path(letter, path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return -1;
   /* Records 4 at a time (384 bytes of core 0's 4 KB stack), one open for
@@ -99,7 +105,7 @@ static void text_field(char *dst, const uint8_t *src, unsigned n) {
 bool console_index_record(char letter, unsigned k, console_game_t *out) {
   char path[PATH_MAX_LEN];
   uint8_t r[RECORD_BYTES];
-  index_path(letter, path);
+  console_index_path(letter, path);
   if (!read_at(path, INDEX_HEADER + k * RECORD_BYTES, r, sizeof r)) return false;
   out->id = le32(r);
   text_field(out->title, r + 4, 40);
@@ -114,7 +120,7 @@ bool console_index_record(char letter, unsigned k, console_game_t *out) {
 
 bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
                           unsigned rows, uint8_t *packed,
-                          uint16_t palette[16]) {
+                          uint16_t palette[16], console_roles_t *roles) {
   char path[PATH_MAX_LEN];
   snprintf(path, sizeof path, "%s/%s/%08lX.%s", s_folder,
            strcmp(kind, "MNU") == 0 ? "MENU" : "GAME", (unsigned long)id, kind);
@@ -123,9 +129,12 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
   uint8_t head[PIC_HEADER + 32];
   UINT got = 0;
   bool ok = f_read(&f, head, sizeof head, &got) == FR_OK && got == sizeof head &&
-            memcmp(head, "MDCP", 4) == 0;
+            memcmp(head, "MDCP", 4) == 0 && le16(head + 4) == PIC_VERSION &&
+            head[11] < 16 && head[12] < 16;
   if (ok) {
     for (int k = 0; k < 16; k++) palette[k] = le16(head + PIC_HEADER + 2 * k);
+    roles->ground = head[11];
+    roles->quiet = head[12];
     uint32_t at = PIC_HEADER + 32 + first_row * CONSOLE_PIC_ROW_BYTES;
     UINT len = rows * CONSOLE_PIC_ROW_BYTES;
     ok = f_lseek(&f, at) == FR_OK && f_read(&f, packed, len, &got) == FR_OK &&
@@ -136,7 +145,7 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
 }
 
 bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
-                       uint8_t ghost[CONSOLE_TILE_BYTES]) {
+                       uint8_t ghost[CONSOLE_GHOST_BYTES]) {
   char path[PATH_MAX_LEN];
   snprintf(path, sizeof path, "%s/GAME/%08lX.TIL", s_folder, (unsigned long)id);
   FIL f;
@@ -144,11 +153,11 @@ bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
   uint8_t head[TILE_HEADER];
   UINT got = 0;
   bool ok = f_read(&f, head, sizeof head, &got) == FR_OK && got == sizeof head &&
-            memcmp(head, "MDCT", 4) == 0 &&
+            memcmp(head, "MDCT", 4) == 0 && le16(head + 4) == TILE_VERSION &&
             f_read(&f, colours, CONSOLE_TILE_BYTES, &got) == FR_OK &&
             got == CONSOLE_TILE_BYTES &&
-            f_read(&f, ghost, CONSOLE_TILE_BYTES, &got) == FR_OK &&
-            got == CONSOLE_TILE_BYTES;
+            f_read(&f, ghost, CONSOLE_GHOST_BYTES, &got) == FR_OK &&
+            got == CONSOLE_GHOST_BYTES;
   f_close(&f);
   return ok;
 }

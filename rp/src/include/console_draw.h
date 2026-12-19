@@ -3,7 +3,7 @@
  * Description: md-console's drawing into the chunky buffer, beyond the
  *              template's fb_* and font_*: 4-bit picture rows, titles at
  *              twice the font's size, the checkerboard dither, ghost and
- *              waiting tiles, and a picture's ground and quiet colours.
+ *              waiting tiles.
  */
 #ifndef CONSOLE_DRAW_H
 #define CONSOLE_DRAW_H
@@ -26,7 +26,8 @@ void console_draw_dither(int x, int y, int w, int h, uint8_t colour);
 
 /* A 64x40 tile at x, y, clipped to the screen. In colour: its own palette
  * indices (the screen's palette must be the tile's picture's). As a ghost:
- * an ordered dither of its brightness between `ground` and `quiet`. */
+ * its mask (dithered on the server), `quiet` where set and `ground` where
+ * clear. */
 void console_draw_tile(const uint8_t *colours, const uint8_t *ghost, int x,
                        int y, bool in_colour, uint8_t ground, uint8_t quiet);
 
@@ -35,11 +36,5 @@ void console_draw_tile_waiting(int x, int y, uint8_t ground, uint8_t quiet);
 
 /* A 1-pixel frame around a w x h box at x, y, one pixel outside it. */
 void console_draw_frame(int x, int y, int w, int h, uint8_t colour);
-
-/* A picture's ground (its darkest colour, the padding entries ignored) and
- * quiet colour (the closest to mid-brightness) from its 16 ST palette words;
- * index 15 is white and never chosen. */
-void console_palette_roles(const uint16_t palette[16], uint8_t *ground,
-                           uint8_t *quiet);
 
 #endif /* CONSOLE_DRAW_H */
