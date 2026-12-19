@@ -1,6 +1,6 @@
 # md-console's published content layout
 
-**Version 1.** This is the contract between the export, which lives in
+**Version 2.** This is the contract between the export, which lives in
 colections-adaptation-multidevice and publishes the content, and md-console's RP, which reads it.
 Both follow this file; a change to it is a change to both.
 
@@ -32,18 +32,22 @@ CRC-32 is the IEEE polynomial (zlib's `crc32()`, init `0xFFFFFFFF`, final XOR `0
 console/
   CATALOG.BIN            the root: the catalogue's serial, the letters' indexes, the tunes' list
   INDEX/<L>.IDX          one per letter: 0 (numbers and symbols), A..Z
-  GAME/<id>.PIC          a game's title screen
-  GAME/<id>.PLY          a play screen (when there is one)
-  GAME/<id>.TIL          the 64x40 tile and its ghost
-  GAME/<id>.TXT          the description, pre-wrapped (when there is one)
-  MENU/<menu>.MNU        a crackers' menu screen, shared by the games on that disk
-  DISK/<set>.SET         a disk set: its disks, their order, sizes and checksums
-  DISK/<set>.D01 ..      the set's disks, raw .st images, as the collection tested them
+  GAME/<xx>/<id>.PIC     a game's title screen
+  GAME/<xx>/<id>.PLY     a play screen (when there is one)
+  GAME/<xx>/<id>.TIL     the 64x40 tile and its ghost
+  GAME/<xx>/<id>.TXT     the description, pre-wrapped (when there is one)
+  MENU/<xx>/<menu>.MNU   a crackers' menu screen, shared by the games on that disk
+  DISK/<xx>/<set>.SET    a disk set: its disks, their order, sizes and checksums
+  DISK/<xx>/<set>.D01 .. the set's disks, raw .st images, as the collection tested them
   MUSIC/TUNES.IDX        the tunes: number, length, credit, size, checksum
   MUSIC/<nn>.YMR         a tune: YM register frames
 ```
 
-`<id>`, `<menu>` and `<set>` are a u32 written as 8 upper-case hex digits.
+`<id>`, `<menu>` and `<set>` are a u32 written as 8 upper-case hex digits, and `<xx>` is the
+first two of them: `GAME/1C/1CCEC09E.PIC`. The per-game folders are sharded so a folder holds about
+30 files: FatFs finds a file by reading its folder from the start, and a flat `GAME/` of the whole
+catalogue (about 7,500 files) would cost up to 240 KB of card reads per lookup on FAT32, 720 KB on
+exFAT. Ids are stable, so a file never changes folder.
 
 ## CATALOG.BIN
 
@@ -81,23 +85,23 @@ Record, 128 bytes:
 | 88 | 2 | year, 0 when unknown |
 | 90 | 1 | disks in the set |
 | 91 | 1 | flags: 1 plays on the ST, 2 plays on the STE, 4 patched for the Multi-device, 8 has a title screen, 16 has a play screen, 32 has a crackers' menu screen, 64 has a description |
-| 92 | 4 | menu id (`MENU/<menu>.MNU`), 0 when none |
+| 92 | 4 | menu id (`MENU/<xx>/<menu>.MNU`), 0 when none |
 | 96 | 1 | verdict on the ST (TOS 1.04): 0 untested, 1 works, 2 works patched, 3 fails |
 | 97 | 1 | verdict on the STE (TOS 1.62), same values |
 | 98 | 1 | the least ST RAM it needs, in 512 KB steps (1 = 512 KB, 2 = 1 MB), 0 unknown |
 | 99 | 1 | where it is on the crackers' menu: 1-based entry, 0 unknown |
-| 100 | 4 | disk set id (`DISK/<set>.SET`) |
-| 104 | 4 | CRC-32 of `GAME/<id>.PIC`, 0 when none |
-| 108 | 4 | CRC-32 of `GAME/<id>.PLY` |
-| 112 | 4 | CRC-32 of `GAME/<id>.TIL` |
-| 116 | 4 | CRC-32 of `GAME/<id>.TXT` |
-| 120 | 4 | CRC-32 of `MENU/<menu>.MNU` |
+| 100 | 4 | disk set id (`DISK/<xx>/<set>.SET`) |
+| 104 | 4 | CRC-32 of `GAME/<xx>/<id>.PIC`, 0 when none |
+| 108 | 4 | CRC-32 of `GAME/<xx>/<id>.PLY` |
+| 112 | 4 | CRC-32 of `GAME/<xx>/<id>.TIL` |
+| 116 | 4 | CRC-32 of `GAME/<xx>/<id>.TXT` |
+| 120 | 4 | CRC-32 of `MENU/<xx>/<menu>.MNU` |
 | 124 | 4 | reserved, 0 |
 
 Pictures and tiles have fixed sizes (below), so only their checksums are listed. A game is listed
 only when it plays on at least one of the two machines.
 
-## GAME/&lt;id&gt;.PIC, .PLY and MENU/&lt;menu&gt;.MNU
+## GAME/&lt;xx&gt;/&lt;id&gt;.PIC, .PLY and MENU/&lt;xx&gt;/&lt;menu&gt;.MNU
 
 32,048 bytes. A 16-byte header: `"MDCP"`, u16 version 2, u16 width 320, u16 height 200, u8 the
 colours used, u8 ground, u8 quiet, 3 bytes 0. Then the 16 palette words (ST `0RGB`, 3 bits a
@@ -107,7 +111,7 @@ channel, white at index 15), then 320×200 at 4 bits a pixel, the left pixel in 
 0..14 nearest mid-brightness (110 of 255) whose colour is not the ground's, 15 when there is none.
 Brightness is `(299 r + 587 g + 114 b) / 7` in integers, r, g, b 0..7.
 
-## GAME/&lt;id&gt;.TIL
+## GAME/&lt;xx&gt;/&lt;id&gt;.TIL
 
 1,616 bytes. A 16-byte header: `"MDCT"`, u16 version 2, u16 64, u16 40, 6 bytes 0. Then 64×40
 palette indices of the title screen's palette at 4 bits a pixel (each 5×5 block's mean colour,
@@ -116,13 +120,13 @@ the RP draws the screen's quiet colour. The ghost is the tile's brightness stret
 range (0..15, gamma 0.6) through a 4×4 ordered dither: set when `29 g + 30 > 30 bayer[y % 4][x % 4]`,
 `bayer = 0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5`.
 
-## GAME/&lt;id&gt;.TXT
+## GAME/&lt;xx&gt;/&lt;id&gt;.TXT
 
 158 bytes. `"MDCD"`, u16 version 1, u8 lines (1..3), 1 byte 0, then 3 lines of 50 characters, each
 NUL-padded. Lines are wrapped at word boundaries for the menu's 6×8 font: 50 characters fill the
 304 pixels the preview gives them.
 
-## DISK/&lt;set&gt;.SET and its disks
+## DISK/&lt;xx&gt;/&lt;set&gt;.SET and its disks
 
 A disk set is one crackers' compilation (one disk, or several for a set that spans disks); every
 game on it shares it, so the card keeps one copy.
@@ -137,7 +141,7 @@ Header, 16 bytes: `"MDCS"`, u16 version 1, u8 disks (1..9), 9 bytes 0. Then per 
 | 28 | 1 | 1 when the game writes to it (saves, high scores), else 0 |
 | 29 | 3 | reserved, 0 |
 
-Disk *n* (1-based, in the set's order: the one in drive A at the start first) is `DISK/<set>.Dnn`.
+Disk *n* (1-based, in the set's order: the one in drive A at the start first) is `DISK/<xx>/<set>.Dnn`.
 It is the raw `.st` image the collection's tests passed: the patched copy where there is one, else
 the good copy, else the database's original. The floppy emulation reads it as it is.
 
@@ -166,7 +170,12 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
 2. **Stable ids from the collection.** The game ids (and the menu and set ids) are assigned by the
    collection and never reused, so a corrected title keeps its files on the card. (The development
    sample, `tools/make_sample.py`, derives them from the folded title until the export exists.)
-3. **Descriptions in their own file** (`GAME/<id>.TXT`), fetched with the preview, so the indexes
+3. **Descriptions in their own file** (`GAME/<xx>/<id>.TXT`), fetched with the preview, so the indexes
    stay small: 2,152 games × 128 bytes is 275 KB in all.
 4. **The crackers' menu entry and the least RAM** (record offsets 99 and 98) are 0 until the
    collection records them.
+
+## Changed in version 2
+
+- The per-game folders are sharded by the id's first two hex digits (`GAME/<xx>/`, `MENU/<xx>/`,
+  `DISK/<xx>/`). No file's contents changed.
