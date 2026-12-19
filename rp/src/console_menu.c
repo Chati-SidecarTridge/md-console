@@ -8,6 +8,7 @@
  *              colours. Up and down change letter, left and right move
  *              through it; the controls are read once a frame and logged.
  */
+#include "st_session.h"
 #include "console_launch.h"
 #include "console_menu.h"
 
@@ -477,6 +478,17 @@ static void fade_frame(void) {
   }
 }
 
+/* The ST that said hello can play the game in the preview: its verdict on
+ * this family of machines (the collection tested an ST on TOS 1.04 and an
+ * STE on TOS 1.62; a Mega ST is an ST, a Mega STE an STE). A TT or a Falcon
+ * was never tested: nothing is refused there. */
+static bool plays_here(void) {
+  uint8_t m = st_session_machine();
+  if (m == ST_MACHINE_ST) return s_shown.flags & CONSOLE_WORKS_ST;
+  if (m == ST_MACHINE_STE || m == ST_MACHINE_MEGASTE) return s_shown.flags & CONSOLE_WORKS_STE;
+  return true;
+}
+
 /* ---- The launch screen: the crackers' menu steps while each disk is
  * copied to its playing copy (console_launch_prepare), the music faded;
  * then Fire starts the game, up goes back to the preview. ---- */
@@ -564,6 +576,11 @@ static void act(const console_action_t *a, uint32_t now) {
         }
         return;
       case CONSOLE_FIRE:
+        if (disks_here(now) && !plays_here()) {
+          DPRINTF("menu: FIRE, not for this machine, %s\n", s_shown.title);
+          console_sound_effect(CONSOLE_SND_DENIED, 0);
+          return;
+        }
         DPRINTF("menu: %s %s\n", disks_here(now) ? "PLAY" : "FIRE not ready,",
                 s_shown.title);
         console_sound_effect(
@@ -900,6 +917,12 @@ static void draw_action_bar(uint32_t now) {
     } else {
       snprintf(label, sizeof label, "Getting the disk");
     }
+  } else if (!plays_here()) {
+    snprintf(label, sizeof label, "%s",
+             s_shown.flags & CONSOLE_WORKS_STE ? "It plays on an STE only"
+             : s_shown.flags & CONSOLE_WORKS_ST ? "It plays on an ST only"
+                                                : "Not for this machine");
+    end = x0;
   } else {
     snprintf(label, sizeof label, "Fire: play");
   }
