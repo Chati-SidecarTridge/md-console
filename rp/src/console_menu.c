@@ -908,8 +908,8 @@ static void draw_launch(uint64_t done, uint64_t total, const char *failed) {
   } else {
     fb_chunked_clear(s_ground);
   }
-  /* From the bottom up on a 10-pixel pitch: the reminder, the steps (or
-   * where the game is on the menu), the title. */
+  /* From the bottom up on a 10-pixel pitch: the reminder, SELECT's two
+   * uses, the steps (or where the game is on the menu), the title. */
   char line[64];
   const char *steps[CONSOLE_STEP_LINES + 1];
   int n = 0;
@@ -923,14 +923,17 @@ static void draw_launch(uint64_t done, uint64_t total, const char *failed) {
     }
     steps[n++] = line;
   }
-  const int reminder_y = 174;
-  int first_y = reminder_y - n * 10;
+  const int reminder_y = 174, select_y = 164;
+  int first_y = select_y - n * 10;
   int scale = strlen(s_shown.title) <= TITLE_2X_CHARS ? 2 : 1;
   int title_y = first_y - 4 - 8 * scale, top = title_y - 2;
   console_draw_dither(0, top - 8, W, 8, s_ground);
   fb_fill_rect(0, top, W, FB_CHUNKED_H - top, s_ground);
   console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
   for (int k = 0; k < n; k++) console_draw_small(steps[k], 8, first_y + k * 10, 15);
+  console_draw_small(s_set.disks > 1 ? "SELECT: next disk. Back here: hold 3 s, reset ST."
+                                     : "Back here: hold SELECT 3 s, then reset the ST.",
+                     8, select_y, s_quiet);
   console_draw_small("Take any disk out of the ST's drive first.", 8, reminder_y, s_quiet);
 
   /* The action bar: the copies filling it, then Fire. */

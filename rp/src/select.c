@@ -8,6 +8,7 @@
 
 static reset_callback_t reset_cb = NULL;
 static reset_callback_t reset_long_cb = NULL;
+static reset_callback_t hold_cb = NULL;
 
 // Edge history written by the GPIO interrupt. It lets select_poll() see a
 // press that started and ended while core 0 was busy (an SD stall, a Wi-Fi
@@ -60,6 +61,16 @@ static void select_runShort(void) {
   if (reset_cb != NULL) {
     DPRINTF("Short press detected. Executing short press callback\n");
     reset_cb();
+  }
+}
+
+/* Released before the long press: the hold callback after SELECT_HOLD. */
+static void select_runReleased(uint32_t heldMs) {
+  if (hold_cb != NULL && heldMs >= SELECT_HOLD) {
+    DPRINTF("Held press detected. Executing hold callback\n");
+    hold_cb();
+  } else {
+    select_runShort();
   }
 }
 
@@ -128,7 +139,7 @@ void select_poll(void) {
       if (heldMs >= SELECT_LONG_RESET) {
         select_runLong();
       } else {
-        select_runShort();
+        select_runReleased(heldMs);
       }
       return;
     }
@@ -153,11 +164,15 @@ void select_poll(void) {
   DPRINTF("SELECT button released after %lu ms\n",
           (unsigned long)((now - pressStartUs) / SELECT_US_PER_MS));
   if (!longPressHandled) {
-    select_runShort();
+    select_runReleased((now - pressStartUs) / SELECT_US_PER_MS);
   }
 }
 
 void select_setResetCallback(reset_callback_t reset) { reset_cb = reset; }
 void select_setLongResetCallback(reset_callback_t resetLong) {
   reset_long_cb = resetLong;
+}
+
+void select_setHoldCallback(reset_callback_t hold) {
+  hold_cb = hold;
 }

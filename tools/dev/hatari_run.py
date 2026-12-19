@@ -44,6 +44,9 @@ The expectations file has one step per line ('#' starts a comment):
                           relative paths it saves to land in the run folder
   reset warm|cold         reset the ST: warm keeps the Multi-device powered (the
                           RP keeps its state), cold powers it off and on
+  select tap|hold         press the Multi-device's SELECT, briefly or for 3 s
+                          (EMU_SELECT_FILE; md-console's stand-in acts on it
+                          during a launch)
   shot <name>             a screenshot, shots/<name>.png
   sleep <seconds>
   video                   start (or stop) recording run.avi, picture and sound, with --record
@@ -204,6 +207,10 @@ def parse_steps(path: Path) -> list[tuple[str, ...]]:
             steps.append((kind, str(int(dx)), str(int(dy))))
         elif kind == "video":
             steps.append((kind,))
+        elif kind == "select":
+            if rest not in ("tap", "hold"):
+                sys.exit(f"error: {path}:{n}: select tap or select hold")
+            steps.append((kind, rest))
         elif kind in ("key", "shot", "sleep", "debug", "stage"):
             if kind == "key":
                 keycode(rest)
@@ -316,7 +323,10 @@ def main() -> int:
     cmd += ["--control-socket", sock_path]
 
     # A private HOME, or Hatari loads the user's saved configuration; headless.
-    env = dict(os.environ, HOME=str(run_dir / "home"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    # EMU_SELECT_FILE: a "select" step writes "tap" or "hold" there, and the
+    # firmware's EmuMD stand-in (emu/template_extra.c) presses SELECT so.
+    env = dict(os.environ, HOME=str(run_dir / "home"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
+               EMU_SELECT_FILE=str(run_dir / "select"))
     (run_dir / "command.txt").write_text(" ".join(f"'{c}'" if " " in c else c for c in cmd) + "\n")
     master, slave = os.openpty()
     start = time.time()
@@ -388,6 +398,12 @@ def main() -> int:
                 time.sleep(float(step[2]))
                 command(f"hatari-event keyup {code}")
                 say(f"hold {step[1]} {step[2]} s")
+            elif kind == "select":
+                # Written aside and renamed: the firmware polls for the file
+                # and must never find it empty.
+                (run_dir / "select.tmp").write_text(step[1])
+                os.replace(run_dir / "select.tmp", run_dir / "select")
+                say(f"select {step[1]}")
             elif kind == "fire":
                 command("hatari-event rightdown")
                 time.sleep(float(step[1]))
