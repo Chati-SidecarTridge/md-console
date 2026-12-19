@@ -2,7 +2,7 @@
  * File: console_content.h
  * Description: md-console's content on the card, in the layout
  *              tools/make_sample.py writes (its docstring has the formats):
- *              an index per letter, pictures and tiles per game. Read with
+ *              an index per letter, pictures and tiles per game, tunes. Read with
  *              fixed offsets: no index is kept in RAM, one record or one
  *              picture is read when it is needed.
  */
@@ -66,5 +66,26 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
 /* A game's tile: its colours and its ghost's brightness, packed. */
 bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
                        uint8_t ghost[CONSOLE_TILE_BYTES]);
+
+/* A tune (MUSIC/NN.YMR): YM registers, CONSOLE_TUNE_REGS a frame, 50 a
+ * second. */
+#define CONSOLE_TUNE_REGS 14
+typedef struct {
+  uint32_t frames;
+  char name[33];
+  char author[33];
+} console_tune_t;
+
+/* How many tunes the card holds: MUSIC/01.YMR, 02, ... up to the first
+ * missing one. */
+unsigned console_tune_count(void);
+
+/* Open tune n (from 1) for reading, closing the one open: its header into
+ * `out`. */
+bool console_tune_open(unsigned n, console_tune_t *out);
+
+/* The open tune's next frames, at most `max`: how many (0 at its end or on
+ * an error). */
+unsigned console_tune_read(uint8_t *frames, unsigned max);
 
 #endif /* CONSOLE_CONTENT_H */

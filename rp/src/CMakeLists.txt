@@ -129,6 +129,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         console_content.c
         console_draw.c
         console_layout.c
+        console_sound.c
+        console_ym.c
         ym_ring.c
         fb.c
         fb_blit.c
@@ -158,6 +160,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico                # FATFS library
     pico_stdlib              # Core functionality
     pico_multicore          # Multicore support
+    pico_rand               # The tunes' random order
     settings                 # Custom settings library
 )
 

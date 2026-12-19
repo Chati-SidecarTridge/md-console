@@ -15,6 +15,8 @@
 #define PIC_HEADER 16u
 #define TILE_HEADER 16u
 #define PATH_MAX_LEN 96
+#define TUNE_HEADER 80u
+#define TUNES_MAX 99u
 
 static char s_folder[64] = "/console";
 
@@ -149,4 +151,56 @@ bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
             got == CONSOLE_TILE_BYTES;
   f_close(&f);
   return ok;
+}
+
+/* ---- Tunes ---- */
+
+static FIL s_tune;
+static bool s_tune_open;
+
+static void tune_path(unsigned n, char *path) {
+  snprintf(path, PATH_MAX_LEN, "%s/MUSIC/%02u.YMR", s_folder, n);
+}
+
+unsigned console_tune_count(void) {
+  unsigned n = 0;
+  char path[PATH_MAX_LEN];
+  FILINFO info;
+  while (n < TUNES_MAX) {
+    tune_path(n + 1, path);
+    if (f_stat(path, &info) != FR_OK) break;
+    n++;
+  }
+  return n;
+}
+
+bool console_tune_open(unsigned n, console_tune_t *out) {
+  if (s_tune_open) {
+    f_close(&s_tune);
+    s_tune_open = false;
+  }
+  char path[PATH_MAX_LEN];
+  tune_path(n, path);
+  if (f_open(&s_tune, path, FA_READ) != FR_OK) return false;
+  s_tune_open = true;
+  uint8_t head[TUNE_HEADER];
+  UINT got = 0;
+  if (f_read(&s_tune, head, TUNE_HEADER, &got) != FR_OK || got != TUNE_HEADER ||
+      memcmp(head, "MDCY", 4) != 0 || le16(head + 6) != 50) {
+    DPRINTF("content: %s is not a tune\n", path);
+    f_close(&s_tune);
+    s_tune_open = false;
+    return false;
+  }
+  out->frames = le32(head + 8);
+  text_field(out->name, head + 16, 32);
+  text_field(out->author, head + 48, 32);
+  return true;
+}
+
+unsigned console_tune_read(uint8_t *frames, unsigned max) {
+  if (!s_tune_open) return 0;
+  UINT got = 0;
+  if (f_read(&s_tune, frames, max * CONSOLE_TUNE_REGS, &got) != FR_OK) return 0;
+  return got / CONSOLE_TUNE_REGS;
 }
