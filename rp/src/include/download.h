@@ -190,6 +190,13 @@ void download_setFilepath(const char *path);
 void download_setExpected(uint32_t size, uint32_t crc);
 
 /**
+ * @brief Stops the download on its way: its connection is aborted at the next
+ * callback, it is not retried or redirected, and download_poll() reports it
+ * failed (DOWNLOAD_FORCEDABORT_ERROR) with the temporary file deleted.
+ */
+void download_cancel(void);
+
+/**
  * @brief How long download_poll() may spend writing the body to the card in
  * one call, in microseconds: whole pieces of two sectors until the budget is
  * spent, at least one when one is ready, the network polled between them.

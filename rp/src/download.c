@@ -62,6 +62,10 @@ static uint32_t writeBudgetUs = 0;  // 0: one piece per download_poll()
 // on a redirect or a retry.
 static uint32_t expectSize = 0, expectCrc = 0;
 static uint32_t fileBytes = 0, fileCrc = 0;
+// download_cancel(): honoured by the callbacks, which abort the connection
+// as lwIP expects (altcp_abort, then ERR_ABRT), and by download_poll(); a
+// cancelled download is never retried or redirected.
+static volatile bool cancelRequested = false;
 static download_stats_t stats;
 
 // Generates a temporary file path for downloads.
@@ -218,6 +222,12 @@ static err_t httpClientReceiveFileFn(__unused void *arg, struct altcp_pcb *conn,
     return ERR_VAL;  // Invalid input or error occurred
   }
 
+  if (cancelRequested) {
+    pbuf_free(ptr);
+    altcp_abort(conn);
+    return ERR_ABRT;
+  }
+
   if (redirectPending) {
     altcp_recved(conn, ptr->tot_len);
     pbuf_free(ptr);
@@ -242,6 +252,9 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
                                          __unused void *arg, struct pbuf *hdr,
                                          u16_t hdrLen,
                                          __unused u32_t contentLen) {
+  if (cancelRequested) {
+    return ERR_ABRT;  // httpc aborts the connection
+  }
   char *headerData = malloc(hdrLen + 1);
   if (headerData == NULL) {
     downloadError = DOWNLOAD_TRANSFER_ERROR;
@@ -440,6 +453,7 @@ static download_err_t issue(const char *url) {
 }
 
 download_err_t download_start() {
+  cancelRequested = false;
   // Download the file at the URL set with download_setFilepath() to the app
   // folder, through tmp.download. It is saved under the name at the end of
   // that URL, whatever redirects it goes through.
@@ -475,7 +489,11 @@ download_err_t download_start() {
 }
 
 download_poll_t download_poll() {
-  if (pending != NULL) {
+  if (cancelRequested && request.complete && downloadStatus != DOWNLOAD_STATUS_FAILED) {
+    fail(DOWNLOAD_FORCEDABORT_ERROR);  // whatever arrived goes with the file
+    return DOWNLOAD_POLL_ERROR;
+  }
+  if (pending != NULL && !cancelRequested) {
     writePending();
   }
   if (!request.complete) {
@@ -488,6 +506,11 @@ download_poll_t download_poll() {
   }
   if (pending != NULL) {
     return DOWNLOAD_POLL_CONTINUE;  // what arrived before the close
+  }
+  if ((redirectPending || retryPending) && cancelRequested) {
+    redirectPending = retryPending = false;
+    fail(DOWNLOAD_FORCEDABORT_ERROR);
+    return DOWNLOAD_POLL_ERROR;
   }
   if (redirectPending || retryPending) {
     if (!settling) {
@@ -558,6 +581,14 @@ download_err_t download_finish() {
   DPRINTF("File downloaded\n");
 
   return DOWNLOAD_OK;
+}
+
+void download_cancel(void) {
+  if (downloadStatus == DOWNLOAD_STATUS_STARTED ||
+      downloadStatus == DOWNLOAD_STATUS_IN_PROGRESS) {
+    cancelRequested = true;
+    downloadError = DOWNLOAD_FORCEDABORT_ERROR;
+  }
 }
 
 void download_setExpected(uint32_t size, uint32_t crc) {

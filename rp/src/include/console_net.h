@@ -48,6 +48,10 @@ const char *console_net_status(void);
 bool console_net_fetch(const char *path, const char *dest, uint32_t size,
                        uint32_t crc);
 
+/* Stops the fetch on its way; it then reports FAILED, the card keeping
+ * nothing of it. */
+void console_net_cancel(void);
+
 /* The fetch's state; DONE and FAILED are reported once, then IDLE. */
 console_fetch_t console_net_fetch_result(void);
 

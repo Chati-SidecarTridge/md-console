@@ -22,7 +22,6 @@
 #define PIC_HEADER 16u
 #define TILE_HEADER 16u
 #define PIC_VERSION 2u  /* the ground and quiet colours at bytes 11 and 12 */
-#define TILE_VERSION 2u /* the ghost as a mask */
 #define PATH_MAX_LEN CONSOLE_PATH_MAX
 #define TUNE_HEADER 80u
 #define TUNES_MAX 99u
@@ -255,16 +254,25 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
   return ok;
 }
 
-bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
+void console_tile_page_path(char letter, unsigned page, char path[CONSOLE_PATH_MAX]) {
+  snprintf(path, PATH_MAX_LEN, "%s/TILE/%c/%02u.TIL", s_folder, letter, page);
+}
+
+bool console_tile_load(char letter, unsigned k, uint32_t id,
+                       uint8_t colours[CONSOLE_TILE_BYTES],
                        uint8_t ghost[CONSOLE_GHOST_BYTES]) {
   char path[PATH_MAX_LEN];
-  console_item_path("GAME", id, "TIL", path);
+  console_tile_page_path(letter, k / CONSOLE_TILES_A_PAGE, path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return false;
-  uint8_t head[TILE_HEADER];
+  uint8_t head[TILE_HEADER], entry_id[4];
   UINT got = 0;
+  unsigned slot = k % CONSOLE_TILES_A_PAGE;
   bool ok = f_read(&f, head, sizeof head, &got) == FR_OK && got == sizeof head &&
-            memcmp(head, "MDCT", 4) == 0 && le16(head + 4) == TILE_VERSION &&
+            memcmp(head, "MDCK", 4) == 0 && le16(head + 4) == 1 &&
+            slot < le16(head + 8) &&
+            f_lseek(&f, TILE_HEADER + slot * CONSOLE_TILE_ENTRY) == FR_OK &&
+            f_read(&f, entry_id, 4, &got) == FR_OK && got == 4 && le32(entry_id) == id &&
             f_read(&f, colours, CONSOLE_TILE_BYTES, &got) == FR_OK &&
             got == CONSOLE_TILE_BYTES &&
             f_read(&f, ghost, CONSOLE_GHOST_BYTES, &got) == FR_OK &&

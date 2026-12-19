@@ -62,6 +62,10 @@ typedef struct {
   uint32_t id;
   bool loaded;
   bool missing;
+  char letter;      /* its letter */
+  int k;            /* its game's place in the letter's index */
+  uint32_t crc;     /* its tile page's CRC-32, when it is not on the card */
+  uint32_t want_at; /* when it was first wanted (for the log) */
   uint32_t used;
   uint8_t colours[CONSOLE_TILE_BYTES];
   uint8_t ghost[CONSOLE_GHOST_BYTES];
@@ -76,8 +80,6 @@ static int s_li;                      /* the letter in view */
  * missing letters, one line each, "host-path card-path" (tools/dev/README.md:
  * a disk-sized file downloaded while the menu runs). */
 #define DEV_FETCHES 4
-#define DEV_FETCHING CONSOLE_LETTERS /* s_fetching's value for one of them */
-static int s_fetching = -1; /* a NETTEST.TXT download on its way, -1 none */
 static char s_dev_fetch[DEV_FETCHES][2][CONSOLE_PATH_MAX];
 static int s_dev_count, s_dev_next;
 
@@ -134,6 +136,7 @@ static uint16_t s_pal_now[16]; /* the frame being drawn's */
 static uint16_t s_pal_sent[16]; /* the last frame published's, sent after it */
 static int s_fade;             /* frames left: >0 fading out, <0 fading in */
 static uint32_t s_hero_for = NO_GAME; /* the game the hero was loaded for */
+static uint32_t s_hero_want_at;        /* when its picture was wanted (the log) */
 static uint8_t s_ground = 0, s_quiet = 7;
 
 static uint32_t s_tick;
@@ -227,6 +230,7 @@ static void show_game(int k) {
     set_palette(k_grey, &k_grey_roles);
   }
   console_sync_seen(s_shown.id, false);
+  if (!s_hero_picture) s_hero_want_at = now_ms();
   DPRINTF("menu: hero %s (%08lX)%s\n", s_shown.title, (unsigned long)s_shown.id,
           s_hero_picture ? "" : ", no picture");
 }
@@ -241,9 +245,18 @@ static tile_slot_t *tile_for(int k) {
   if (!slot) {
     slot = oldest;
     slot->id = id;
+    slot->letter = letter();
+    slot->k = k;
     slot->loaded = true;
+    slot->crc = 0;
     slot->missing = !(s_flags[k] & CONSOLE_HAS_TITLE) ||
-                    !console_tile_load(id, slot->colours, slot->ghost);
+                    !console_tile_load(letter(), (unsigned)k, id, slot->colours, slot->ghost);
+    console_game_t rec; /* not on the card: what it must arrive as */
+    if (slot->missing && (s_flags[k] & CONSOLE_HAS_TITLE) &&
+        console_index_record(letter(), (unsigned)k, &rec)) {
+      slot->crc = rec.crc[CONSOLE_CRC_TIL];
+      slot->want_at = now_ms();
+    }
   }
   slot->used = ++s_tick;
   return slot->missing ? NULL : slot;
@@ -725,30 +738,99 @@ static void draw(void) {
   }
 }
 
-/* The cache kept in step with the host (console_sync.c): a letter whose
- * index was just replaced is counted again, and shown again when in view.
- * Debug builds then fetch NETTEST.TXT's test downloads, once the catalogue
- * is up to date. */
-static void fetch_lists(uint32_t now) {
-  int li = console_sync_poll(now);
-  if (li >= 0) {
+#define PIC_FILE_BYTES 32048u /* docs/content-layout.md */
+
+
+/* A wanted file, once: two tiles of one page want it together. */
+static void want(console_want_t *w, int *n, const char *path, uint32_t size, uint32_t crc) {
+  if (*n >= CONSOLE_WANTS_MAX || crc == 0) return;
+  for (int i = 0; i < *n; i++) {
+    if (strcmp(w[i].path, path) == 0) return;
+  }
+  console_want_t *e = &w[(*n)++];
+  snprintf(e->path, sizeof e->path, "%s", path);
+  e->size = size;
+  e->crc = crc;
+}
+
+static void game_path(char *out, const char *dir, uint32_t id, const char *ext) {
+  snprintf(out, CONSOLE_WANT_PATH, "%s/%02lX/%08lX.%s", dir, (unsigned long)(id >> 24),
+           (unsigned long)id, ext);
+}
+
+static void page_path(char *out, int page) {
+  snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", letter(), page);
+}
+
+/* What the screen lacks, most wanted first: the hero's picture, then the
+ * visible tiles from the focus outward. */
+static int wants(console_want_t *w) {
+  int n = 0;
+  char path[CONSOLE_WANT_PATH];
+  if (s_mode != MODE_PREVIEW && s_has_shown && !s_hero_picture &&
+      (s_shown.flags & CONSOLE_HAS_TITLE)) {
+    game_path(path, "GAME", s_shown.id, "PIC");
+    want(w, &n, path, PIC_FILE_BYTES, s_shown.crc[CONSOLE_CRC_PIC]);
+  }
+  for (int d = 0; d < TILE_CACHE * 2; d++) { /* the focus outward */
+    int k = s_focus + (d & 1 ? -(d + 1) / 2 : d / 2);
+    for (int i = 0; i < TILE_CACHE; i++) {
+      tile_slot_t *t = &s_tiles[i];
+      if (!t->loaded || !t->missing || t->k != k || t->letter != letter()) continue;
+      int page = k / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
+      int entries = s_count - first < (int)CONSOLE_TILES_A_PAGE ? s_count - first
+                                                                  : (int)CONSOLE_TILES_A_PAGE;
+      page_path(path, page);
+      want(w, &n, path, CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries, t->crc);
+    }
+  }
+  return n;
+}
+
+/* A file that arrived: the tile or the picture it belongs to, again. */
+static void arrived(const console_arrival_t *a, uint32_t now) {
+  if (a->letter >= 0) {
+    int li = a->letter;
     s_counts[li] = console_index_count(console_rail_letter(li));
     DPRINTF("menu: the list of %c arrived, %d games\n", console_rail_letter(li), s_counts[li]);
     if (li == s_li) {
       memset(s_tiles, 0, sizeof s_tiles); /* a tile may have changed */
       enter_letter(li);
     }
+    return;
   }
+  char path[CONSOLE_WANT_PATH];
+  for (int i = 0; i < TILE_CACHE; i++) {
+    tile_slot_t *t = &s_tiles[i];
+    if (!t->loaded || !t->missing || t->letter != letter()) continue;
+    page_path(path, t->k / (int)CONSOLE_TILES_A_PAGE);
+    if (strcmp(path, a->path) != 0) continue;
+    DPRINTF("menu: tile %d after %lu ms\n", t->k, (unsigned long)(now - t->want_at));
+    t->loaded = false; /* loaded again from the card */
+  }
+  if (s_has_shown && s_mode != MODE_PREVIEW) {
+    game_path(path, "GAME", s_shown.id, "PIC");
+    if (strcmp(path, a->path) == 0) {
+      DPRINTF("menu: hero picture %08lX after %lu ms\n", (unsigned long)s_shown.id,
+              (unsigned long)(now - s_hero_want_at));
+      s_has_shown = false; /* loaded again for the same game */
+      show_game(s_focus);
+    }
+  }
+}
+
+/* The cache kept in step with the host, and the download's next file
+ * (console_sync.c): the letter in view and what the screen lacks first.
+ * Debug builds then fetch NETTEST.TXT's test downloads. */
+static void fetch_lists(uint32_t now) {
+  console_want_t w[CONSOLE_WANTS_MAX];
+  console_sync_focus(s_li);
+  console_sync_wants(w, wants(w));
+  console_arrival_t a;
+  if (console_sync_poll(now, &a)) arrived(&a, now);
 #if defined(_DEBUG) && (_DEBUG != 0)
-  if (s_fetching == DEV_FETCHING) {
-    console_fetch_t r = console_net_fetch_result();
-    if (r == CONSOLE_FETCH_BUSY) return;
-    s_fetching = -1;
-  }
-  if (!console_sync_busy() && s_dev_next < s_dev_count &&
-      console_net_state() == CONSOLE_NET_UP &&
-      console_net_fetch(s_dev_fetch[s_dev_next][0], s_dev_fetch[s_dev_next][1], 0, 0)) {
-    s_fetching = DEV_FETCHING;
+  if (s_dev_next < s_dev_count &&
+      console_sync_extra(s_dev_fetch[s_dev_next][0], s_dev_fetch[s_dev_next][1])) {
     s_dev_next++;
   }
 #endif

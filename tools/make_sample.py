@@ -10,9 +10,9 @@ build/sample (gitignored). Standard library only.
     python3 tools/make_sample.py [--collection DIR] [--shots DIR] [--ym DIR]
                                  [--letters BT] [--out build/sample]
 
-The files follow docs/content-layout.md (version 2), the layout the collection's export publishes
-and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<xx>/<id>.PIC/.PLY/.TIL,
-MENU/<xx>/<menu>.MNU (sharded by the id's first two hex digits), MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
+The files follow docs/content-layout.md (version 3), the layout the collection's export publishes
+and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<xx>/<id>.PIC/.PLY,
+MENU/<xx>/<menu>.MNU (sharded by the id's first two hex digits), TILE/<L>/<nn>.TIL (8 tiles a page), MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
 menu and set ids are the crc32 of the folded title or disk name (the collection assigns stable
 ones), and no descriptions or disk sets are written (the collection has none yet; txt_bytes() and
 set_bytes() write them).
@@ -397,6 +397,27 @@ def games(collection: Path):
     return sorted(out, key=lambda g: sort_key(g["title"]))
 
 
+TILE_ENTRY = 4 + 1280 + 320  # a game's id, its colours, its ghost
+TILES_A_PAGE = 8
+
+
+def tile_page_path(con: Path, letter: str, page: int) -> Path:
+    """A page of a letter's tiles: games 8 page .. 8 page + 7 of its index."""
+    return con / "TILE" / letter / f"{page:02d}.TIL"
+
+
+def tile_page_bytes(letter: str, first: int, entries) -> bytes:
+    """A tile page: (id, tile file bytes or None) per game, in index order."""
+    if not 1 <= len(entries) <= TILES_A_PAGE:
+        raise ValueError("a tile page has 1..8 entries")
+    out = b"MDCK" + struct.pack("<HHH", 1, first, len(entries)) + letter.encode() + b"\0" * 5
+    for ident, til in entries:
+        body = til[16:] if til else b"\0" * (TILE_ENTRY - 4)
+        assert len(body) == TILE_ENTRY - 4
+        out += struct.pack("<I", ident) + body
+    return out
+
+
 def item_path(con: Path, folder: str, ident: int, ext: str) -> Path:
     """A game's, a menu's or a disk set's file, sharded by the id's first two hex digits."""
     return con / folder / f"{ident >> 24:02X}" / f"{ident:08X}.{ext}"
@@ -521,7 +542,7 @@ def main() -> int:
         if conv:
             ind, pal, n = conv
             g["crc_pic"] = put(item_path(con, "GAME", g["id"], "PIC"), pic_bytes(ind, pal, n))
-            g["crc_til"] = put(item_path(con, "GAME", g["id"], "TIL"), tile_bytes(ind, pal))
+            g["tile"] = tile_bytes(ind, pal)  # into its letter's page below
             g["flags"] |= 8; pictures += 1
             if n > 16:
                 over.append((g["title"], "title", n))
@@ -545,6 +566,16 @@ def main() -> int:
         if g["menu_id"] in menus_done:
             g["flags"] |= 32
             g["crc_mnu"] = menu_crc[g["menu_id"]]
+    for letter, entries in by_letter.items():  # the tile pages, 8 games of the index each
+        for first in range(0, len(entries), TILES_A_PAGE):
+            page = entries[first:first + TILES_A_PAGE]
+            if not any(g.get("tile") for g in page):
+                continue
+            crc = put(tile_page_path(con, letter, first // TILES_A_PAGE),
+                      tile_page_bytes(letter, first, [(g["id"], g.get("tile")) for g in page]))
+            for g in page:
+                if g.get("tile"):
+                    g["crc_til"] = crc
     indexes = {}
     for letter in LETTERS:
         indexes[letter] = idx_bytes(letter, by_letter.get(letter, []))

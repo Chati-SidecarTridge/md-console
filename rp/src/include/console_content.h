@@ -160,7 +160,15 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
                           uint16_t palette[16], console_roles_t *roles);
 
 /* A game's tile: its colours, packed, and its ghost's mask. */
-bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
+/* Tiles come in pages of 8, in the order of a letter's index
+ * (TILE/<L>/<nn>.TIL): game k's is entry k % 8 of page k / 8. */
+#define CONSOLE_TILES_A_PAGE 8u
+#define CONSOLE_TILE_ENTRY (4u + CONSOLE_TILE_BYTES + CONSOLE_GHOST_BYTES)
+#define CONSOLE_TILE_PAGE_HEADER 16u
+void console_tile_page_path(char letter, unsigned page, char path[CONSOLE_PATH_MAX]);
+/* Game k's tile (its id checked against the page's), from its page. */
+bool console_tile_load(char letter, unsigned k, uint32_t id,
+                       uint8_t colours[CONSOLE_TILE_BYTES],
                        uint8_t ghost[CONSOLE_GHOST_BYTES]);
 
 /* A tune (MUSIC/NN.YMR): YM registers, CONSOLE_TUNE_REGS a frame, 50 a

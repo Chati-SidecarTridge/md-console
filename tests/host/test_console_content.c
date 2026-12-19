@@ -108,6 +108,21 @@ int main(void) {
   CHECK_EQ(g.set_id, 0x0BADF00Du);
   CHECK(!console_index_record('B', 2, &g)); /* past the end */
 
+  /* A tile from its page: game 0's (its id checked), not game 1's (it has
+   * none: zeros), not a game the page does not hold. */
+  static uint8_t colours[CONSOLE_TILE_BYTES], ghost[CONSOLE_GHOST_BYTES];
+  CHECK(console_tile_load('B', 0, 0x1CCEC09E, colours, ghost));
+  CHECK_EQ(colours[0], 0);
+  CHECK_EQ(colours[255], 255);
+  CHECK_EQ(colours[1279], 255);
+  CHECK_EQ(ghost[0], 0xA5);
+  CHECK_EQ(ghost[319], 0xA5);
+  CHECK(console_tile_load('B', 1, 0xC19C3616, colours, ghost));
+  CHECK_EQ(colours[0], 0);
+  CHECK(!console_tile_load('B', 0, 0xC19C3616, colours, ghost)); /* the wrong id */
+  CHECK(!console_tile_load('B', 2, 0x12345678, colours, ghost)); /* past the entries */
+  CHECK(!console_tile_load('B', 8, 0x12345678, colours, ghost)); /* no page 1 */
+
   /* The catalogue: the serial, and each listing matches its file. */
   console_catalog_t cat;
   CHECK(console_catalog_read(&cat));

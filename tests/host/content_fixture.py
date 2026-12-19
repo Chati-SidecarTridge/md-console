@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import make_sample as ms  # noqa: E402
 
 out = Path(sys.argv[1]) / "console"
-for sub in ("INDEX", "GAME/1C", "DISK/A1", "MUSIC"):
+for sub in ("INDEX", "GAME/1C", "DISK/A1", "MUSIC", "TILE/B"):
     (out / sub).mkdir(parents=True, exist_ok=True)
 
 games = [
@@ -23,6 +23,10 @@ games = [
      "disk": "AUTOMATION/AUTO049.st", "year": 1989, "disks": 1, "flags": 2 | 4, "menu_id": 0,
      "verdict_st": 3, "verdict_ste": 1, "set_id": 0x0BADF00D},
 ]
+# B's tile page: B17's tile (a recognisable pattern), Baal without one.
+tile = b"MDCT" + b"\0" * 12 + bytes(range(256)) * 5 + bytes([0xA5]) * 320
+page = ms.tile_page_bytes("B", 0, [(0x1CCEC09E, tile), (0xC19C3616, None)])
+ms.tile_page_path(out, "B", 0).write_bytes(page)
 indexes = {letter: ms.idx_bytes(letter, games if letter == "B" else []) for letter in ms.LETTERS}
 for letter, data in indexes.items():
     (out / "INDEX" / f"{letter}.IDX").write_bytes(data)

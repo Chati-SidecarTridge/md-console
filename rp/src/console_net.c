@@ -219,6 +219,10 @@ bool console_net_fetch(const char *path, const char *dest, uint32_t size,
   return true;
 }
 
+void console_net_cancel(void) {
+  if (s_fetch == CONSOLE_FETCH_BUSY) download_cancel();
+}
+
 console_fetch_t console_net_fetch_result(void) {
   console_fetch_t r = s_fetch;
   if (r == CONSOLE_FETCH_DONE || r == CONSOLE_FETCH_FAILED) {
