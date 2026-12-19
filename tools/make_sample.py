@@ -10,34 +10,12 @@ build/sample (gitignored). Standard library only.
     python3 tools/make_sample.py [--collection DIR] [--shots DIR] [--ym DIR]
                                  [--letters BT] [--out build/sample]
 
-Layout of OUT/console (8.3 names, little-endian numbers, text in the font's ASCII 32..127):
-
-  INDEX/<L>.IDX   one per letter, `0` for numbers and symbols, A..Z: a 16-byte header ("MDCI",
-                  u16 version, u16 count, u16 record size, the letter, padding) then `count`
-                  96-byte records, sorted as D-19 says (a leading "The", "A", "An" ignored):
-                    0  u32 game id (crc32 of the folded title)
-                    4  title[40]          44 publisher[24]      68 crackers' disk[20]
-                   88  u16 year (0: unknown)  90 u8 disks in the set
-                   91  u8 flags: 1 works on the ST, 2 works on the STE, 4 patched for the
-                       Multi-device, 8 title picture, 16 play picture, 32 crackers' menu picture
-                   92  u32 menu id (crc32 of the menu disk's name)
-  GAME/<id>.PIC   the title screen, GAME/<id>.PLY a play screen, MENU/<menu id>.MNU the crackers'
-                  menu: a 16-byte header ("MDCP", u16 version 2, u16 width 320, u16 height 200,
-                  u8 colours used, u8 ground, u8 quiet, padding), 16 palette words (ST 0RGB, 3 bits a channel), then
-                  320x200 at 4 bits a pixel, the left pixel in the high nibble (32,048 bytes in all).
-                  Colours on the ST's 512, at most 16, white at index 15 (D-12). Ground is the
-                  darkest entry of 1..14 (0 unless one is darker), quiet the entry of 0..14
-                  closest to mid-brightness that is not the ground's colour (15 if none): the
-                  menu's two colours over the picture, chosen here so the RP does not.
-  GAME/<id>.TIL   the 64x40 tile: a 16-byte header ("MDCT", u16 version 2, u16 64, u16 40), 64x40
-                  palette indices of the title picture's palette at 4 bits a pixel, then the
-                  ghost: 64x40 bits, a row of 8 bytes, the left pixel in bit 7, set where the RP
-                  draws the screen's quiet colour and clear for its ground. The ghost is the
-                  tile's brightness (0..15, stretched to the tile's own range) through a 4x4
-                  ordered dither: set when 29 g + 30 > 30 bayer[y % 4][x % 4].
-  MUSIC/<n>.YMR   a tune: a 80-byte header ("MDCY", u16 version, u16 rate 50, u32 frames, u32 loop
-                  frame, name[32], author[32]) then 14 YM registers a frame (register 13 = 255:
-                  no write).
+The files follow docs/content-layout.md (version 1), the layout the collection's export publishes
+and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<id>.PIC/.PLY/.TIL,
+MENU/<menu>.MNU, MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
+menu and set ids are the crc32 of the folded title or disk name (the collection assigns stable
+ones), and no descriptions or disk sets are written (the collection has none yet; txt_bytes() and
+set_bytes() write them).
 
 Only the letters given (--letters) get pictures and tiles; every letter gets its index.
 """
@@ -50,6 +28,7 @@ import os
 import re
 import struct
 import sys
+import time
 import unicodedata
 import zlib
 from pathlib import Path
@@ -57,7 +36,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 VERSION = 1
+IDX_VERSION = 2  # 128-byte records: verdicts, the disk set, the files' CRC-32
+IDX_RECORD = 128
 PIC_VERSION = 2  # the ground and quiet colours in the header
+LETTERS = ["0"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
+VERDICTS = {"works": 1, "patched-works": 2, "fails": 3, "expected-fail": 3}
 TIL_VERSION = 2  # the ghost as a dithered mask
 BAYER = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 GROUPS = {"AUTOMATION": "Automation", "DBUG": "D-Bug", "MEDWAY": "Medway Boys",
@@ -399,7 +382,10 @@ def games(collection: Path):
         c = sets.get((r["disk"], t), {})
         y = years.get(t.lower(), "")
         flags = 2 | (1 if "works" in st.get((t, r["disk"]), "") else 0) | (4 if r["verdict"] == "patched-works" else 0)
+        set_name = c.get("set") or r["disk"]
         out.append({"title": t, "group": r["group"], "disk": r["disk"], "year": int(y) if y.isdigit() else 0,
+                    "verdict_st": VERDICTS.get(st.get((t, r["disk"]), ""), 0),
+                    "verdict_ste": VERDICTS[r["verdict"]], "set_id": crc_id(set_name),
                     "publisher": pubs.get(fold(t), ""), "disks": max(1, int(c.get("set_size") or 1)),
                     "flags": flags, "title_shot": r["thumbnail"] or r["evidence"], "play_shot": r["evidence"],
                     "menu_shot": menus.get(r["disk"], ""), "menu_id": crc_id(r["disk"]), "id": crc_id(t)})
@@ -411,12 +397,77 @@ def games(collection: Path):
     return sorted(out, key=lambda g: sort_key(g["title"]))
 
 
+def idx_record(g) -> bytes:
+    """A game's 128-byte index record (docs/content-layout.md)."""
+    rec = (struct.pack("<I", g["id"]) + ascii_text(g["title"], 40) + ascii_text(g["publisher"], 24)
+           + ascii_text(disk_name(g["group"], g["disk"]), 20)
+           + struct.pack("<HBBI", g["year"], g["disks"], g["flags"], g["menu_id"])
+           + struct.pack("<BBBBI", g.get("verdict_st", 0), g.get("verdict_ste", 0), g.get("min_ram", 0),
+                         g.get("menu_entry", 0), g.get("set_id", 0))
+           + struct.pack("<5I", *(g.get(k, 0) for k in ("crc_pic", "crc_ply", "crc_til", "crc_txt", "crc_mnu")))
+           + b"\0" * 4)
+    assert len(rec) == IDX_RECORD
+    return rec
+
+
 def idx_bytes(letter: str, entries) -> bytes:
-    head = b"MDCI" + struct.pack("<HHH", VERSION, len(entries), 96) + letter.encode() + b"\0" * 5
-    recs = b"".join(struct.pack("<I", g["id"]) + ascii_text(g["title"], 40) + ascii_text(g["publisher"], 24)
-                    + ascii_text(disk_name(g["group"], g["disk"]), 20)
-                    + struct.pack("<HBBI", g["year"], g["disks"], g["flags"], g["menu_id"]) for g in entries)
-    return head + recs
+    head = b"MDCI" + struct.pack("<HHH", IDX_VERSION, len(entries), IDX_RECORD) + letter.encode() + b"\0" * 5
+    return head + b"".join(idx_record(g) for g in entries)
+
+
+def catalog_bytes(serial: int, date: int, indexes: dict, tunes_idx: bytes) -> bytes:
+    """CATALOG.BIN: the serial, then each letter's index (games, record size, size, CRC-32), 0 then
+    A..Z, then the tunes' list."""
+    out = b"MDCC" + struct.pack("<HHII", 1, len(LETTERS), serial, date)
+    for letter in LETTERS:
+        data = indexes[letter]
+        games_n = struct.unpack_from("<H", data, 6)[0]
+        out += struct.pack("<HHII", games_n, IDX_RECORD, len(data), zlib.crc32(data))
+    tunes_n = struct.unpack_from("<H", tunes_idx, 6)[0]
+    out += struct.pack("<HHII", tunes_n, 80, len(tunes_idx), zlib.crc32(tunes_idx)) + b"\0" * 32
+    assert len(out) == 384
+    return out
+
+
+def txt_bytes(lines) -> bytes:
+    """A description: 1..3 lines of at most 50 characters, already wrapped for the 6x8 font."""
+    if not 1 <= len(lines) <= 3 or any(len(l) > 50 for l in lines):
+        raise ValueError("a description is 1..3 lines of at most 50 characters")
+    body = b"".join(ascii_text(l, 50) for l in list(lines) + [""] * (3 - len(lines)))
+    return b"MDCD" + struct.pack("<HBB", 1, len(lines), 0) + body
+
+
+def wrap_description(text: str):
+    """Words to at most 3 lines of 50 characters; what does not fit is dropped."""
+    lines, line = [], ""
+    for word in text.split():
+        if len(line) + (1 if line else 0) + len(word) <= 50:
+            line = f"{line} {word}" if line else word
+        else:
+            lines.append(line)
+            line = word[:50]
+    if line:
+        lines.append(line)
+    return lines[:3]
+
+
+def set_bytes(disks) -> bytes:
+    """A disk set: (data, label, writes) per disk, in the set's order."""
+    if not 1 <= len(disks) <= 9:
+        raise ValueError("a disk set has 1..9 disks")
+    out = b"MDCS" + struct.pack("<HB", 1, len(disks)) + b"\0" * 9
+    for data, label, writes in disks:
+        out += struct.pack("<II", len(data), zlib.crc32(data)) + ascii_text(label, 20) + bytes([1 if writes else 0]) + b"\0" * 3
+    return out
+
+
+def tunes_idx_bytes(tunes) -> bytes:
+    """MUSIC/TUNES.IDX: (number, .YMR bytes, frames, name, author) per tune."""
+    out = b"MDCU" + struct.pack("<HHH", 1, len(tunes), 80) + b"\0" * 6
+    for n, ymr, frames, name, author in tunes:
+        out += (struct.pack("<B3xIII", n, len(ymr), zlib.crc32(ymr), frames)
+                + ascii_text(name, 32) + ascii_text(author, 32))
+    return out
 
 
 def main() -> int:
@@ -427,6 +478,7 @@ def main() -> int:
     ap.add_argument("--ym", type=Path, default=HOME / "mister_wkspc" / "YM")
     ap.add_argument("--letters", default="BT", help="the letters whose games get pictures")
     ap.add_argument("--out", type=Path, default=REPO / "build" / "sample")
+    ap.add_argument("--serial", type=int, default=1, help="the catalogue's serial (CATALOG.BIN)")
     args = ap.parse_args()
 
     con = args.out / "console"
@@ -443,6 +495,11 @@ def main() -> int:
     for g in every:
         by_letter.setdefault(letter_of(g["title"]), []).append(g)
     over, skipped, menus_done, pictures = [], [], set(), 0
+    menu_crc = {}
+
+    def put(path: Path, data: bytes) -> int:
+        path.write_bytes(data)
+        return zlib.crc32(data)
 
     def screen(path):
         try:
@@ -457,8 +514,8 @@ def main() -> int:
         conv = screen(title) if title else None
         if conv:
             ind, pal, n = conv
-            (con / "GAME" / f"{g['id']:08X}.PIC").write_bytes(pic_bytes(ind, pal, n))
-            (con / "GAME" / f"{g['id']:08X}.TIL").write_bytes(tile_bytes(ind, pal))
+            g["crc_pic"] = put(con / "GAME" / f"{g['id']:08X}.PIC", pic_bytes(ind, pal, n))
+            g["crc_til"] = put(con / "GAME" / f"{g['id']:08X}.TIL", tile_bytes(ind, pal))
             g["flags"] |= 8; pictures += 1
             if n > 16:
                 over.append((g["title"], "title", n))
@@ -466,7 +523,7 @@ def main() -> int:
         conv = screen(play) if play and play != title else None
         if conv:
             ind, pal, n = conv
-            (con / "GAME" / f"{g['id']:08X}.PLY").write_bytes(pic_bytes(ind, pal, n))
+            g["crc_ply"] = put(con / "GAME" / f"{g['id']:08X}.PLY", pic_bytes(ind, pal, n))
             g["flags"] |= 16; pictures += 1
             if n > 16:
                 over.append((g["title"], "play", n))
@@ -475,17 +532,26 @@ def main() -> int:
             conv = screen(menu)
             if conv:
                 ind, pal, n = conv
-                (con / "MENU" / f"{g['menu_id']:08X}.MNU").write_bytes(pic_bytes(ind, pal, n))
+                menu_crc[g["menu_id"]] = put(con / "MENU" / f"{g['menu_id']:08X}.MNU", pic_bytes(ind, pal, n))
                 menus_done.add(g["menu_id"]); pictures += 1
                 if n > 16:
                     over.append((g["disk"], "menu", n))
         if g["menu_id"] in menus_done:
             g["flags"] |= 32
-    for letter in ["0"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]:
-        (con / "INDEX" / f"{letter}.IDX").write_bytes(idx_bytes(letter, by_letter.get(letter, [])))
+            g["crc_mnu"] = menu_crc[g["menu_id"]]
+    indexes = {}
+    for letter in LETTERS:
+        indexes[letter] = idx_bytes(letter, by_letter.get(letter, []))
+        (con / "INDEX" / f"{letter}.IDX").write_bytes(indexes[letter])
+    tunes = []
     for n, rel in enumerate(TUNES, 1):
         name, author, frames, loop = ym_frames((args.ym / rel).read_bytes())
-        (con / "MUSIC" / f"{n:02d}.YMR").write_bytes(ymr_bytes(name, author, frames, loop))
+        ymr = ymr_bytes(name, author, frames, loop)
+        (con / "MUSIC" / f"{n:02d}.YMR").write_bytes(ymr)
+        tunes.append((n, ymr, len(frames), name, author))
+    tunes_idx = tunes_idx_bytes(tunes)
+    (con / "MUSIC" / "TUNES.IDX").write_bytes(tunes_idx)
+    (con / "CATALOG.BIN").write_bytes(catalog_bytes(args.serial, int(time.time()), indexes, tunes_idx))
     with open(args.out / "over16.txt", "w") as f:
         for what, kind, n in over:
             f.write(f"{n}\t{kind}\t{what}\n")

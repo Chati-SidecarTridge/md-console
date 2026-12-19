@@ -1,10 +1,10 @@
 /**
  * File: console_content.h
- * Description: md-console's content on the card, in the layout
- *              tools/make_sample.py writes (its docstring has the formats):
- *              an index per letter, pictures and tiles per game, tunes. Read with
- *              fixed offsets: no index is kept in RAM, one record or one
- *              picture is read when it is needed.
+ * Description: md-console's content on the card, in the published layout
+ *              (docs/content-layout.md, version 1): the catalogue, an index
+ *              per letter, pictures, tiles and descriptions per game, disk
+ *              sets, tunes. Read with fixed offsets: no index is kept in RAM,
+ *              one record or one picture is read when it is needed.
  */
 #ifndef CONSOLE_CONTENT_H
 #define CONSOLE_CONTENT_H
@@ -19,6 +19,17 @@
 #define CONSOLE_HAS_TITLE 0x08u
 #define CONSOLE_HAS_PLAY 0x10u
 #define CONSOLE_HAS_MENU 0x20u
+#define CONSOLE_HAS_TEXT 0x40u
+
+/* A verdict on one machine, as the collection's tests gave it. */
+#define CONSOLE_VERDICT_UNTESTED 0u
+#define CONSOLE_VERDICT_WORKS 1u
+#define CONSOLE_VERDICT_PATCHED 2u
+#define CONSOLE_VERDICT_FAILS 3u
+
+/* The checksums an index record carries, one per file of the game. */
+enum { CONSOLE_CRC_PIC, CONSOLE_CRC_PLY, CONSOLE_CRC_TIL, CONSOLE_CRC_TXT,
+       CONSOLE_CRC_MNU, CONSOLE_CRCS };
 
 /* A picture: 320x200 at 4 bits a pixel, the left pixel in the high nibble. */
 #define CONSOLE_PIC_W 320
@@ -48,7 +59,49 @@ typedef struct {
   uint8_t disks;
   uint8_t flags;
   uint32_t menu_id;
+  uint8_t verdict_st, verdict_ste; /* CONSOLE_VERDICT_* */
+  uint8_t min_ram;    /* in 512 KB steps, 0 unknown */
+  uint8_t menu_entry; /* 1-based entry on the crackers' menu, 0 unknown */
+  uint32_t set_id;    /* DISK/<set>.SET */
+  uint32_t crc[CONSOLE_CRCS];
 } console_game_t;
+
+/* CATALOG.BIN: the publication's serial and what each letter's index and
+ * the tunes' list should be. */
+#define CONSOLE_LETTERS_MAX 27
+typedef struct {
+  uint16_t games;
+  uint32_t size, crc;
+} console_listing_t;
+typedef struct {
+  uint32_t serial, date;
+  console_listing_t letter[CONSOLE_LETTERS_MAX]; /* '0', then 'A'..'Z' */
+  console_listing_t tunes;
+} console_catalog_t;
+
+/* A disk set: its disks in order (the first in drive A at the start). */
+#define CONSOLE_SET_DISKS_MAX 9
+typedef struct {
+  uint32_t size, crc;
+  char label[21];
+  bool writes; /* the game writes to it */
+} console_disk_t;
+typedef struct {
+  uint8_t disks;
+  console_disk_t disk[CONSOLE_SET_DISKS_MAX];
+} console_set_t;
+
+/* A description: up to 3 lines of up to 50 characters, wrapped on the
+ * server for the 6x8 font. */
+#define CONSOLE_TEXT_LINES 3
+#define CONSOLE_TEXT_LINE 50
+
+/* An entry of MUSIC/TUNES.IDX. */
+typedef struct {
+  uint8_t number; /* MUSIC/<nn>.YMR */
+  uint32_t size, crc, frames;
+  char name[33], author[33];
+} console_tune_entry_t;
 
 /* The folder the content lives in (the app's folder, ACONFIG_PARAM_FOLDER). */
 void console_content_init(const char *folder);
@@ -71,6 +124,24 @@ int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max);
 
 /* The k-th record of a letter's index. */
 bool console_index_record(char letter, unsigned k, console_game_t *out);
+
+/* The card's CATALOG.BIN, or a catalogue's 384 bytes as fetched. */
+bool console_catalog_read(console_catalog_t *out);
+bool console_catalog_parse(const uint8_t *data, unsigned len,
+                           console_catalog_t *out);
+
+/* A game's description (GAME/<id>.TXT): its lines, NUL-terminated; the
+ * number of lines, 0 when there is none. */
+int console_description_load(uint32_t id,
+                             char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]);
+
+/* A disk set (DISK/<set>.SET). */
+bool console_set_load(uint32_t set_id, console_set_t *out);
+
+/* The k-th entry of MUSIC/TUNES.IDX; how many there are, or -1 when the
+ * list is not on the card. */
+int console_tunes_count(void);
+bool console_tunes_entry(unsigned k, console_tune_entry_t *out);
 
 /* Rows [first_row, first_row + rows) of a game's picture, packed (160 bytes
  * a row), its 16 palette words and the menu's two colours over it. `kind` is "PIC" (the title screen) or

@@ -168,8 +168,8 @@ class Index(unittest.TestCase):
         g = {"id": 0x12345678, "title": "Café Game", "publisher": "Ocean", "group": "DBUG",
              "disk": "DBUG/DBUG012.st", "year": 1990, "disks": 2, "flags": 2 | 4 | 8, "menu_id": 7}
         blob = ms.idx_bytes("C", [g])
-        self.assertEqual(len(blob), 16 + 96)
-        self.assertEqual(struct.unpack("<4sHHH", blob[:10]), (b"MDCI", 1, 1, 96))
+        self.assertEqual(len(blob), 16 + 128)
+        self.assertEqual(struct.unpack("<4sHHH", blob[:10]), (b"MDCI", 2, 1, 128))
         r = blob[16:]
         self.assertEqual(struct.unpack("<I", r[:4])[0], 0x12345678)
         self.assertEqual(r[4:44].rstrip(b"\0"), b"Cafe Game")
@@ -199,6 +199,39 @@ class Tunes(unittest.TestCase):
         self.assertEqual(len(blob), 80 + 3 * 14)
         self.assertEqual(struct.unpack("<4sHHII", blob[:16]), (b"MDCY", 1, 50, 3, 1))
         self.assertEqual(blob[16:48].rstrip(b"\0"), b"Tune")
+
+
+
+class Layout(unittest.TestCase):
+    """The published layout's writers (docs/content-layout.md); test_console_content.c reads
+    what they write through the RP's reader."""
+
+    def test_sizes(self):
+        self.assertEqual(len(ms.idx_bytes("B", [])), 16)
+        g = {"id": 1, "title": "T", "publisher": "", "group": "G", "disk": "G/D.st", "year": 0,
+             "disks": 1, "flags": 2, "menu_id": 0}
+        self.assertEqual(len(ms.idx_bytes("T", [g, g])), 16 + 2 * 128)
+        self.assertEqual(len(ms.txt_bytes(["one"])), 158)
+        self.assertEqual(len(ms.set_bytes([(b"x", "A", False)] * 3)), 16 + 3 * 32)
+        self.assertEqual(len(ms.tunes_idx_bytes([])), 16)
+        idx = {letter: ms.idx_bytes(letter, []) for letter in ms.LETTERS}
+        self.assertEqual(len(ms.catalog_bytes(1, 0, idx, ms.tunes_idx_bytes([]))), 384)
+
+    def test_description(self):
+        lines = ms.wrap_description("word " * 40)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all(len(line) <= 50 for line in lines))
+        self.assertEqual(ms.wrap_description("Short."), ["Short."])
+        with self.assertRaises(ValueError):
+            ms.txt_bytes([])
+        with self.assertRaises(ValueError):
+            ms.txt_bytes(["x" * 51])
+
+    def test_set_limits(self):
+        with self.assertRaises(ValueError):
+            ms.set_bytes([])
+        with self.assertRaises(ValueError):
+            ms.set_bytes([(b"x", "A", False)] * 10)
 
 
 if __name__ == "__main__":

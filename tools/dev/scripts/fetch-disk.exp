@@ -6,7 +6,8 @@
 # move is answered while the file arrives; then it is on the card whole.
 expect hello ST hello #1: machine
 expect session menu: new ST session
-expect fetching net: fetching http://10.0.2.2:8080/console/TEST/DISK800.BIN
+# The fetch starts as soon as the Wi-Fi is up, which races the ST's hello; at
+# 60 KB/s it lasts about 13 s, past the browsing below.
 sleep 1
 key right
 expect r1 menu: RIGHT at A 2

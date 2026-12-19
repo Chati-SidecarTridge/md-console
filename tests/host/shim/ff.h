@@ -22,4 +22,9 @@ FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br);
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs);
 FRESULT f_close(FIL *fp);
 
+typedef struct {
+  FSIZE_t fsize;
+} FILINFO;
+FRESULT f_stat(const char *path, FILINFO *fno);
+
 #endif

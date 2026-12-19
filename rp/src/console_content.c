@@ -11,7 +11,14 @@
 #include "ff.h"
 
 #define INDEX_HEADER 16u
-#define RECORD_BYTES 96u
+#define INDEX_VERSION 2u
+#define RECORD_BYTES 128u
+#define CATALOG_BYTES 384u
+#define SET_HEADER 16u
+#define SET_DISK_BYTES 32u
+#define TEXT_BYTES 158u /* an 8-byte header, 3 lines of 50 */
+#define TUNES_HEADER 16u
+#define TUNES_ENTRY 80u
 #define PIC_HEADER 16u
 #define TILE_HEADER 16u
 #define PIC_VERSION 2u  /* the ground and quiet colours at bytes 11 and 12 */
@@ -58,7 +65,8 @@ int console_index_count(char letter) {
   uint8_t head[INDEX_HEADER];
   console_index_path(letter, path);
   if (!read_at(path, 0, head, sizeof head)) return -1;
-  if (memcmp(head, "MDCI", 4) != 0 || le16(head + 8) != RECORD_BYTES) {
+  if (memcmp(head, "MDCI", 4) != 0 || le16(head + 4) != INDEX_VERSION ||
+      le16(head + 8) != RECORD_BYTES) {
     DPRINTF("content: %s is not an index\n", path);
     return -1;
   }
@@ -70,18 +78,19 @@ int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max) {
   console_index_path(letter, path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return -1;
-  /* Records 4 at a time (384 bytes of core 0's 4 KB stack), one open for
+  /* Records 3 at a time (384 bytes of core 0's 4 KB stack), one open for
    * the letter. */
-  uint8_t buf[4 * RECORD_BYTES];
+  uint8_t buf[3 * RECORD_BYTES];
   UINT got = 0;
   int n = -1;
   if (f_read(&f, buf, INDEX_HEADER, &got) == FR_OK && got == INDEX_HEADER &&
-      memcmp(buf, "MDCI", 4) == 0 && le16(buf + 8) == RECORD_BYTES) {
+      memcmp(buf, "MDCI", 4) == 0 && le16(buf + 4) == INDEX_VERSION &&
+      le16(buf + 8) == RECORD_BYTES) {
     int count = le16(buf + 6);
     if (count > max) count = max;
     n = 0;
     while (n < count) {
-      int batch = count - n < 4 ? count - n : 4;
+      int batch = count - n < 3 ? count - n : 3;
       if (f_read(&f, buf, (UINT)batch * RECORD_BYTES, &got) != FR_OK ||
           got != (UINT)batch * RECORD_BYTES) {
         break;
@@ -115,6 +124,102 @@ bool console_index_record(char letter, unsigned k, console_game_t *out) {
   out->disks = r[90];
   out->flags = r[91];
   out->menu_id = le32(r + 92);
+  out->verdict_st = r[96];
+  out->verdict_ste = r[97];
+  out->min_ram = r[98];
+  out->menu_entry = r[99];
+  out->set_id = le32(r + 100);
+  for (int i = 0; i < CONSOLE_CRCS; i++) out->crc[i] = le32(r + 104 + 4 * i);
+  return true;
+}
+
+static void listing(const uint8_t *p, console_listing_t *out) {
+  out->games = le16(p);
+  out->size = le32(p + 4);
+  out->crc = le32(p + 8);
+}
+
+bool console_catalog_parse(const uint8_t *d, unsigned len,
+                           console_catalog_t *out) {
+  if (len < CATALOG_BYTES || memcmp(d, "MDCC", 4) != 0 || le16(d + 4) != 1 ||
+      le16(d + 6) != CONSOLE_LETTERS_MAX) {
+    return false;
+  }
+  out->serial = le32(d + 8);
+  out->date = le32(d + 12);
+  for (int i = 0; i < CONSOLE_LETTERS_MAX; i++) listing(d + 16 + 12 * i, &out->letter[i]);
+  listing(d + 16 + 12 * CONSOLE_LETTERS_MAX, &out->tunes);
+  return true;
+}
+
+bool console_catalog_read(console_catalog_t *out) {
+  char path[PATH_MAX_LEN];
+  uint8_t d[CATALOG_BYTES];
+  console_content_file_path("CATALOG.BIN", path);
+  return read_at(path, 0, d, sizeof d) && console_catalog_parse(d, sizeof d, out);
+}
+
+int console_description_load(uint32_t id,
+                             char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]) {
+  char path[PATH_MAX_LEN];
+  uint8_t d[TEXT_BYTES];
+  snprintf(path, sizeof path, "%s/GAME/%08lX.TXT", s_folder, (unsigned long)id);
+  if (!read_at(path, 0, d, sizeof d) || memcmp(d, "MDCD", 4) != 0 ||
+      le16(d + 4) != 1 || d[6] < 1 || d[6] > CONSOLE_TEXT_LINES) {
+    return 0;
+  }
+  for (int i = 0; i < d[6]; i++) {
+    text_field(lines[i], d + 8 + CONSOLE_TEXT_LINE * i, CONSOLE_TEXT_LINE);
+  }
+  return d[6];
+}
+
+bool console_set_load(uint32_t set_id, console_set_t *out) {
+  char path[PATH_MAX_LEN];
+  uint8_t head[SET_HEADER], disk[SET_DISK_BYTES];
+  snprintf(path, sizeof path, "%s/DISK/%08lX.SET", s_folder, (unsigned long)set_id);
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  UINT got = 0;
+  bool ok = f_read(&f, head, sizeof head, &got) == FR_OK && got == sizeof head &&
+            memcmp(head, "MDCS", 4) == 0 && le16(head + 4) == 1 && head[6] >= 1 &&
+            head[6] <= CONSOLE_SET_DISKS_MAX;
+  if (ok) out->disks = head[6];
+  for (int i = 0; ok && i < out->disks; i++) {
+    ok = f_read(&f, disk, sizeof disk, &got) == FR_OK && got == sizeof disk;
+    if (ok) {
+      out->disk[i].size = le32(disk);
+      out->disk[i].crc = le32(disk + 4);
+      text_field(out->disk[i].label, disk + 8, 20);
+      out->disk[i].writes = disk[28] != 0;
+    }
+  }
+  f_close(&f);
+  return ok;
+}
+
+int console_tunes_count(void) {
+  char path[PATH_MAX_LEN];
+  uint8_t head[TUNES_HEADER];
+  console_content_file_path("MUSIC/TUNES.IDX", path);
+  if (!read_at(path, 0, head, sizeof head) || memcmp(head, "MDCU", 4) != 0 ||
+      le16(head + 4) != 1 || le16(head + 8) != TUNES_ENTRY) {
+    return -1;
+  }
+  return le16(head + 6);
+}
+
+bool console_tunes_entry(unsigned k, console_tune_entry_t *out) {
+  char path[PATH_MAX_LEN];
+  uint8_t e[TUNES_ENTRY];
+  console_content_file_path("MUSIC/TUNES.IDX", path);
+  if (!read_at(path, TUNES_HEADER + k * TUNES_ENTRY, e, sizeof e)) return false;
+  out->number = e[0];
+  out->size = le32(e + 4);
+  out->crc = le32(e + 8);
+  out->frames = le32(e + 12);
+  text_field(out->name, e + 16, 32);
+  text_field(out->author, e + 48, 32);
   return true;
 }
 

@@ -67,7 +67,8 @@ The one file the RP asks for at every start. If its serial is the card's, nothin
 A 16-byte header, then one record per game, sorted by title (a leading "The", "A" or "An"
 ignored, case folded).
 
-Header: `"MDCI"`, u16 version 2, u16 games, u16 record size (128), the letter (1 byte), 7 bytes 0.
+Header, 16 bytes: `"MDCI"`, u16 version 2, u16 games, u16 record size (128), the letter (1 byte),
+5 bytes 0.
 
 Record, 128 bytes:
 
@@ -117,7 +118,7 @@ range (0..15, gamma 0.6) through a 4×4 ordered dither: set when `29 g + 30 > 30
 
 ## GAME/&lt;id&gt;.TXT
 
-160 bytes. `"MDCD"`, u16 version 1, u8 lines (1..3), 1 byte 0, then 3 lines of 50 characters, each
+158 bytes. `"MDCD"`, u16 version 1, u8 lines (1..3), 1 byte 0, then 3 lines of 50 characters, each
 NUL-padded. Lines are wrapped at word boundaries for the menu's 6×8 font: 50 characters fill the
 304 pixels the preview gives them.
 
