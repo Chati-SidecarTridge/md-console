@@ -11,6 +11,9 @@
 #include "fb_font.h"
 
 extern const struct FB_FONT font8x8; /* defined in fb.c */
+/* The template's 6x8 font, for the menu's smaller text (md-gpu-demo had it
+ * before it moved to font8x8; defined here, its only user). */
+#include "font6x8.h"
 
 #define W FB_CHUNKED_W
 #define H FB_CHUNKED_H
@@ -32,21 +35,21 @@ void console_draw_picture_rows(const uint8_t *packed, int rows, int y) {
   }
 }
 
-/* One glyph of font8x8 (8 bytes a glyph, bit 0 the leftmost pixel). */
-static const unsigned char *glyph(char ch) {
+/* One glyph of a font (a byte a row, bit 0 the leftmost pixel). */
+static const unsigned char *glyph(const struct FB_FONT *f, char ch) {
   int k = (unsigned char)ch;
-  if (k < font8x8.first_char || k >= font8x8.first_char + font8x8.num_chars) {
+  if (k < f->first_char || k >= f->first_char + f->num_chars) {
     k = '?';
   }
-  return font8x8.data + (k - font8x8.first_char) * 8;
+  return f->data + (k - f->first_char) * f->h;
 }
 
-static void glyph_pass(const char *s, int x, int y, int scale, uint8_t colour,
-                       bool ring) {
-  for (; *s; s++, x += 8 * scale) {
-    const unsigned char *g = glyph(*s);
-    for (int r = 0; r < 8; r++) {
-      for (int b = 0; b < 8; b++) {
+static void glyph_pass(const struct FB_FONT *f, const char *s, int x, int y,
+                       int scale, uint8_t colour, bool ring) {
+  for (; *s; s++, x += f->w * scale) {
+    const unsigned char *g = glyph(f, *s);
+    for (int r = 0; r < f->h; r++) {
+      for (int b = 0; b < f->w; b++) {
         if (!(g[r] >> b & 1u)) continue;
         for (int v = 0; v < scale; v++) {
           for (int u = 0; u < scale; u++) {
@@ -67,9 +70,14 @@ static void glyph_pass(const char *s, int x, int y, int scale, uint8_t colour,
 
 int console_draw_text(const char *s, int x, int y, int scale, uint8_t colour,
                       int outline) {
-  if (outline >= 0) glyph_pass(s, x, y, scale, (uint8_t)outline, true);
-  glyph_pass(s, x, y, scale, colour, false);
+  if (outline >= 0) glyph_pass(&font8x8, s, x, y, scale, (uint8_t)outline, true);
+  glyph_pass(&font8x8, s, x, y, scale, colour, false);
   return x + (int)strlen(s) * 8 * scale;
+}
+
+int console_draw_small(const char *s, int x, int y, uint8_t colour) {
+  glyph_pass(&font6x8, s, x, y, 1, colour, false);
+  return x + (int)strlen(s) * CONSOLE_SMALL_W;
 }
 
 void console_draw_dither(int x, int y, int w, int h, uint8_t colour) {

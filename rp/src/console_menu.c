@@ -449,8 +449,10 @@ static void read_controls(uint32_t now) {
 }
 
 /* `s` cut to fit `width` pixels of the 8-pixel font, with a final '.'. */
-static void fit(char *out, size_t size, const char *s, int width) {
-  int max = width / 8;
+/* s cut to what fits in `width` pixels at `char_w` a character, its last
+ * character then a dot. */
+static void fit(char *out, size_t size, const char *s, int width, int char_w) {
+  int max = width / char_w;
   snprintf(out, size, "%s", s);
   if ((int)strlen(out) > max && max > 1) {
     out[max - 1] = '.';
@@ -496,18 +498,17 @@ static void draw_hero(void) {
     console_draw_dither(0, HERO_TEXT_Y - 4, W, 4, s_ground);
   }
   console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
-  char facts[48], line[48];
+  char facts[48], line[64];
   if (s_shown.year) {
     snprintf(facts, sizeof facts, "%u %s", (unsigned)s_shown.year,
              s_shown.publisher);
   } else {
     snprintf(facts, sizeof facts, "%s", s_shown.publisher);
   }
-  int disk_w = (int)strlen(s_shown.disk) * 8;
-  fit(line, sizeof line, facts, W - 24 - disk_w);
-  console_draw_text(line, 8, HERO_FACTS_Y, 1, 15, -1);
-  console_draw_text(s_shown.disk, W - 8 - disk_w, HERO_FACTS_Y, 1, s_quiet,
-                    -1);
+  int disk_w = (int)strlen(s_shown.disk) * CONSOLE_SMALL_W;
+  fit(line, sizeof line, facts, W - 24 - disk_w, CONSOLE_SMALL_W);
+  console_draw_small(line, 8, HERO_FACTS_Y, 15);
+  console_draw_small(s_shown.disk, W - 8 - disk_w, HERO_FACTS_Y, s_quiet);
 }
 
 /* Every letter, the one in view in white; a letter whose list is not on the
@@ -538,7 +539,7 @@ static void draw_position(void) {
   } else {
     snprintf(text, sizeof text, "%d of %d", s_count ? s_focus + 1 : 0, s_count);
   }
-  int end = console_draw_text(text, 8, COUNT_Y, 1, 15, -1);
+  int end = console_draw_small(text, 8, COUNT_Y, 15);
   int bx = end + 8, bw = W - 8 - bx;
   if (s_count > 4 && bw > 8) {
     console_draw_dither(bx, COUNT_Y + 3, bw, 1, s_quiet);
@@ -651,7 +652,7 @@ static void draw_preview(uint32_t now) {
     console_draw_picture_rows(s_mem.picture, CONSOLE_PIC_H, 0);
   } else {
     fb_chunked_clear(s_ground);
-    console_draw_text("No picture for this game", 8, 40, 1, s_quiet, -1);
+    console_draw_small("No picture for this game", 8, 40, s_quiet);
   }
   const char *lines[3];
   int n = description_lines(lines);
@@ -666,19 +667,19 @@ static void draw_preview(uint32_t now) {
                  k == s_shot ? 15 : s_quiet);
   }
   const char *label = s_shots ? shot_name(s_shot_kind[s_shot]) : "";
-  int label_w = (int)strlen(label) * 8;
-  char facts[48], line[48];
+  int label_w = (int)strlen(label) * CONSOLE_SMALL_W;
+  char facts[48], line[64];
   if (s_shown.year) {
     snprintf(facts, sizeof facts, "%u %s", (unsigned)s_shown.year,
              s_shown.publisher);
   } else {
     snprintf(facts, sizeof facts, "%s", s_shown.publisher);
   }
-  fit(line, sizeof line, facts, W - 24 - label_w);
-  console_draw_text(line, 8, meta_y, 1, n ? s_quiet : 15, -1);
-  console_draw_text(label, W - 8 - label_w, meta_y, 1, s_quiet, -1);
+  fit(line, sizeof line, facts, W - 24 - label_w, CONSOLE_SMALL_W);
+  console_draw_small(line, 8, meta_y, n ? s_quiet : 15);
+  console_draw_small(label, W - 8 - label_w, meta_y, s_quiet);
   for (int k = 0; k < n; k++) {
-    console_draw_text(lines[k], 8, desc_y + k * 10, 1, 15, -1);
+    console_draw_small(lines[k], 8, desc_y + k * 10, 15);
   }
   bool st = s_shown.flags & CONSOLE_WORKS_ST, ste = s_shown.flags & CONSOLE_WORKS_STE;
   snprintf(facts, sizeof facts, "%s%s",
@@ -686,15 +687,15 @@ static void draw_preview(uint32_t now) {
            : ste    ? "Plays on the STE"
                     : "Plays on the ST",
            (s_shown.flags & CONSOLE_PATCHED) ? ", patched" : "");
-  console_draw_text(facts, 8, 164, 1, s_quiet, -1);
+  console_draw_small(facts, 8, 164, s_quiet);
   if (s_shown.disks > 1) {
     snprintf(facts, sizeof facts, "%s, %u disks (SELECT)", s_shown.disk,
              (unsigned)s_shown.disks);
   } else {
     snprintf(facts, sizeof facts, "%s", s_shown.disk);
   }
-  fit(line, sizeof line, facts, W - 16);
-  console_draw_text(line, 8, 174, 1, s_quiet, -1);
+  fit(line, sizeof line, facts, W - 16, CONSOLE_SMALL_W);
+  console_draw_small(line, 8, 174, s_quiet);
   draw_action_bar(now);
 }
 
@@ -712,14 +713,14 @@ static void draw(void) {
   const char *credit = console_sound_credit();
   const char *net = console_net_status();
   if (credit || net) {
-    char line[48], text[80];
+    char line[64], text[80];
     if (credit) {
       snprintf(text, sizeof text, "Music: %s", credit);
     } else {
       snprintf(text, sizeof text, "%s", net);
     }
-    fit(line, sizeof line, text, W - 16);
-    console_draw_text(line, 8, CREDIT_Y, 1, s_quiet, -1);
+    fit(line, sizeof line, text, W - 16, CONSOLE_SMALL_W);
+    console_draw_small(line, 8, CREDIT_Y, s_quiet);
   }
 }
 

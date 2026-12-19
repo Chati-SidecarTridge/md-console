@@ -17,6 +17,12 @@ void console_draw_picture_rows(const uint8_t *packed, int rows, int y);
 /* Text in font8x8 at x, y: scale 1 or 2 (each pixel 2x2); `outline` >= 0
  * draws the 8 neighbours of every pixel in that colour first. Clipped to
  * the screen. Returns the x after the text. */
+/* Smaller text, for the menu's details: the template's 6x8 font, 6 pixels a
+ * character (CONSOLE_SMALL_W), at scale 1 and without an outline. Returns
+ * the x after the text. */
+#define CONSOLE_SMALL_W 6
+int console_draw_small(const char *s, int x, int y, uint8_t colour);
+
 int console_draw_text(const char *s, int x, int y, int scale, uint8_t colour,
                       int outline);
 
