@@ -6,7 +6,7 @@
                                         [--first-byte-ms 0] [--drop-rate 0]
 
 Serves the files under --root by path (tools/make_sample.py's build/sample: console/INDEX/B.IDX,
-console/GAME/<id>.PIC, ...), as a catalogue's host would, so the device and EmuMD can fetch them
+console/GAME/<xx>/<id>.PIC, ...), as a catalogue's host would, so the device and EmuMD can fetch them
 before anything is hosted. Standard library only.
 
 Knobs, for every request (set at start, or changed while it runs, see /_knobs):

@@ -10,9 +10,9 @@ build/sample (gitignored). Standard library only.
     python3 tools/make_sample.py [--collection DIR] [--shots DIR] [--ym DIR]
                                  [--letters BT] [--out build/sample]
 
-The files follow docs/content-layout.md (version 1), the layout the collection's export publishes
-and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<id>.PIC/.PLY/.TIL,
-MENU/<menu>.MNU, MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
+The files follow docs/content-layout.md (version 2), the layout the collection's export publishes
+and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<xx>/<id>.PIC/.PLY/.TIL,
+MENU/<xx>/<menu>.MNU (sharded by the id's first two hex digits), MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
 menu and set ids are the crc32 of the folded title or disk name (the collection assigns stable
 ones), and no descriptions or disk sets are written (the collection has none yet; txt_bytes() and
 set_bytes() write them).
@@ -397,6 +397,11 @@ def games(collection: Path):
     return sorted(out, key=lambda g: sort_key(g["title"]))
 
 
+def item_path(con: Path, folder: str, ident: int, ext: str) -> Path:
+    """A game's, a menu's or a disk set's file, sharded by the id's first two hex digits."""
+    return con / folder / f"{ident >> 24:02X}" / f"{ident:08X}.{ext}"
+
+
 def idx_record(g) -> bytes:
     """A game's 128-byte index record (docs/content-layout.md)."""
     rec = (struct.pack("<I", g["id"]) + ascii_text(g["title"], 40) + ascii_text(g["publisher"], 24)
@@ -498,6 +503,7 @@ def main() -> int:
     menu_crc = {}
 
     def put(path: Path, data: bytes) -> int:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return zlib.crc32(data)
 
@@ -514,8 +520,8 @@ def main() -> int:
         conv = screen(title) if title else None
         if conv:
             ind, pal, n = conv
-            g["crc_pic"] = put(con / "GAME" / f"{g['id']:08X}.PIC", pic_bytes(ind, pal, n))
-            g["crc_til"] = put(con / "GAME" / f"{g['id']:08X}.TIL", tile_bytes(ind, pal))
+            g["crc_pic"] = put(item_path(con, "GAME", g["id"], "PIC"), pic_bytes(ind, pal, n))
+            g["crc_til"] = put(item_path(con, "GAME", g["id"], "TIL"), tile_bytes(ind, pal))
             g["flags"] |= 8; pictures += 1
             if n > 16:
                 over.append((g["title"], "title", n))
@@ -523,7 +529,7 @@ def main() -> int:
         conv = screen(play) if play and play != title else None
         if conv:
             ind, pal, n = conv
-            g["crc_ply"] = put(con / "GAME" / f"{g['id']:08X}.PLY", pic_bytes(ind, pal, n))
+            g["crc_ply"] = put(item_path(con, "GAME", g["id"], "PLY"), pic_bytes(ind, pal, n))
             g["flags"] |= 16; pictures += 1
             if n > 16:
                 over.append((g["title"], "play", n))
@@ -532,7 +538,7 @@ def main() -> int:
             conv = screen(menu)
             if conv:
                 ind, pal, n = conv
-                menu_crc[g["menu_id"]] = put(con / "MENU" / f"{g['menu_id']:08X}.MNU", pic_bytes(ind, pal, n))
+                menu_crc[g["menu_id"]] = put(item_path(con, "MENU", g["menu_id"], "MNU"), pic_bytes(ind, pal, n))
                 menus_done.add(g["menu_id"]); pictures += 1
                 if n > 16:
                     over.append((g["disk"], "menu", n))

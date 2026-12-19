@@ -62,7 +62,7 @@ typedef struct {
   uint8_t verdict_st, verdict_ste; /* CONSOLE_VERDICT_* */
   uint8_t min_ram;    /* in 512 KB steps, 0 unknown */
   uint8_t menu_entry; /* 1-based entry on the crackers' menu, 0 unknown */
-  uint32_t set_id;    /* DISK/<set>.SET */
+  uint32_t set_id;    /* DISK/<xx>/<set>.SET */
   uint32_t crc[CONSOLE_CRCS];
 } console_game_t;
 
@@ -114,6 +114,11 @@ int console_index_count(char letter);
 #define CONSOLE_PATH_MAX 96
 void console_index_path(char letter, char path[CONSOLE_PATH_MAX]);
 
+/* A game's, a menu's or a disk set's file: `dir` "GAME", "MENU" or "DISK",
+ * sharded by the id's first two hex digits (GAME/1C/1CCEC09E.PIC). */
+void console_item_path(const char *dir, uint32_t id, const char *ext,
+                       char path[CONSOLE_PATH_MAX]);
+
 /* A file in the app's folder, by name. */
 void console_content_file_path(const char *name, char path[CONSOLE_PATH_MAX]);
 
@@ -130,12 +135,12 @@ bool console_catalog_read(console_catalog_t *out);
 bool console_catalog_parse(const uint8_t *data, unsigned len,
                            console_catalog_t *out);
 
-/* A game's description (GAME/<id>.TXT): its lines, NUL-terminated; the
+/* A game's description (GAME/<xx>/<id>.TXT): its lines, NUL-terminated; the
  * number of lines, 0 when there is none. */
 int console_description_load(uint32_t id,
                              char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]);
 
-/* A disk set (DISK/<set>.SET). */
+/* A disk set (DISK/<xx>/<set>.SET). */
 bool console_set_load(uint32_t set_id, console_set_t *out);
 
 /* The k-th entry of MUSIC/TUNES.IDX; how many there are, or -1 when the

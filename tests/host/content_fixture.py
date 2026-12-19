@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import make_sample as ms  # noqa: E402
 
 out = Path(sys.argv[1]) / "console"
-for sub in ("INDEX", "GAME", "DISK", "MUSIC"):
+for sub in ("INDEX", "GAME/1C", "DISK/A1", "MUSIC"):
     (out / sub).mkdir(parents=True, exist_ok=True)
 
 games = [
@@ -26,10 +26,10 @@ games = [
 indexes = {letter: ms.idx_bytes(letter, games if letter == "B" else []) for letter in ms.LETTERS}
 for letter, data in indexes.items():
     (out / "INDEX" / f"{letter}.IDX").write_bytes(data)
-(out / "GAME" / "1CCEC09E.TXT").write_bytes(
+(ms.item_path(out, "GAME", 0x1CCEC09E, "TXT")).write_bytes(
     ms.txt_bytes(ms.wrap_description("A bomber's crew over occupied Europe: fly, navigate, aim and "
                                      "defend the B-17 through ten missions, each one longer.")))
-(out / "DISK" / "A1B2C3D4.SET").write_bytes(
+(ms.item_path(out, "DISK", 0xA1B2C3D4, "SET")).write_bytes(
     ms.set_bytes([(b"\x11" * 819200, "Automation 453 A", False), (b"\x22" * 409600, "Automation 453 B", True)]))
 tunes = [(1, b"MDCY" + b"\0" * 76 + b"\1" * 14 * 3, 3, "Rollout tune 2", "Jochen Hippel"),
          (7, b"MDCY" + b"\0" * 76, 0, "walk", "TAO of ACF")]

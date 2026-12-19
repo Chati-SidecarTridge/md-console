@@ -46,6 +46,12 @@ static bool read_at(const char *path, uint32_t offset, void *buf,
   return ok;
 }
 
+void console_item_path(const char *dir, uint32_t id, const char *ext,
+                       char path[CONSOLE_PATH_MAX]) {
+  snprintf(path, PATH_MAX_LEN, "%s/%s/%02lX/%08lX.%s", s_folder, dir,
+           (unsigned long)(id >> 24), (unsigned long)id, ext);
+}
+
 void console_content_file_path(const char *name, char path[CONSOLE_PATH_MAX]) {
   snprintf(path, PATH_MAX_LEN, "%s/%s", s_folder, name);
 }
@@ -163,7 +169,7 @@ int console_description_load(uint32_t id,
                              char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]) {
   char path[PATH_MAX_LEN];
   uint8_t d[TEXT_BYTES];
-  snprintf(path, sizeof path, "%s/GAME/%08lX.TXT", s_folder, (unsigned long)id);
+  console_item_path("GAME", id, "TXT", path);
   if (!read_at(path, 0, d, sizeof d) || memcmp(d, "MDCD", 4) != 0 ||
       le16(d + 4) != 1 || d[6] < 1 || d[6] > CONSOLE_TEXT_LINES) {
     return 0;
@@ -177,7 +183,7 @@ int console_description_load(uint32_t id,
 bool console_set_load(uint32_t set_id, console_set_t *out) {
   char path[PATH_MAX_LEN];
   uint8_t head[SET_HEADER], disk[SET_DISK_BYTES];
-  snprintf(path, sizeof path, "%s/DISK/%08lX.SET", s_folder, (unsigned long)set_id);
+  console_item_path("DISK", set_id, "SET", path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return false;
   UINT got = 0;
@@ -227,8 +233,7 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
                           unsigned rows, uint8_t *packed,
                           uint16_t palette[16], console_roles_t *roles) {
   char path[PATH_MAX_LEN];
-  snprintf(path, sizeof path, "%s/%s/%08lX.%s", s_folder,
-           strcmp(kind, "MNU") == 0 ? "MENU" : "GAME", (unsigned long)id, kind);
+  console_item_path(strcmp(kind, "MNU") == 0 ? "MENU" : "GAME", id, kind, path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return false;
   uint8_t head[PIC_HEADER + 32];
@@ -252,7 +257,7 @@ bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
 bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
                        uint8_t ghost[CONSOLE_GHOST_BYTES]) {
   char path[PATH_MAX_LEN];
-  snprintf(path, sizeof path, "%s/GAME/%08lX.TIL", s_folder, (unsigned long)id);
+  console_item_path("GAME", id, "TIL", path);
   FIL f;
   if (f_open(&f, path, FA_READ) != FR_OK) return false;
   uint8_t head[TILE_HEADER];
