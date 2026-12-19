@@ -129,6 +129,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         console_content.c
         console_draw.c
         console_layout.c
+        ym_ring.c
         fb.c
         fb_blit.c
         fb_blit_asm.S
