@@ -164,7 +164,7 @@ fb_c2p_half:
 @ Why asm: GCC at -O3 can't prove the `uint8_t*` pointers are word-aligned
 @ and emits a `bl memcpy` per chunk (666/frame); forcing word copies gets
 @ it to 12 ldr + 12 str/chunk but never ldm/stm. We know cart FB ($FA8300)
-@ and `fb_planar_scratch` are 4-byte aligned and chunks are 48 = 12 words,
+@ and both halves of the in-place planes are 4-byte aligned and chunks are 48 = 12 words,
 @ so ldmia/stmia (5+5+2 regs) is safe and ~halves the memory ops. Placed
 @ in .time_critical (RAM) like the c2p worker -- it's on the per-frame
 @ publish path that runs in the m68k's post-blit slack.

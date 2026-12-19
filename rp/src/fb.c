@@ -361,10 +361,10 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece) {
 }
 
 void fb_publish(void) {
-  /* 1. Transpose chunked -> planar SCRATCH (RP RAM, dual-core). This is
-   *    the slow part (~1 ms) but it does NOT touch the cart FB, so it
-   *    runs unsynchronized and overlaps the m68k's blit of the previous
-   *    frame. */
+  /* 1. Transpose chunked -> planar, in place in the chunky buffer (RP RAM,
+   *    dual-core). This is the slow part (~1 ms) but it does NOT touch the
+   *    cart FB, so it runs unsynchronized and overlaps the m68k's blit of
+   *    the previous frame. */
   uint32_t t0 = time_us_32();
   fb_transpose();
   uint32_t transpose_us = time_us_32() - t0;
@@ -383,7 +383,7 @@ void fb_publish(void) {
   }
   s_vbl_published = s_vbl_seen;
 
-  /* 3. Publish: fast chunk-reversed memcpy scratch -> cart FB. This is
+  /* 3. Publish: fast chunk-reversed copy of the planes -> cart FB. This is
    *    the only cart-FB write and it's short (~120 us), so it fits in
    *    the m68k's post-blit slack -- no overrun, no tearing, full 50 Hz.
    *    Mark the frame ready as the last write (barrier first). */
