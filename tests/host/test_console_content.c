@@ -88,6 +88,7 @@ int main(void) {
   CHECK(strcmp(g.disk, "Automation 453") == 0);
   CHECK_EQ(g.year, 1992);
   CHECK_EQ(g.disks, 2);
+  CHECK_EQ(g.game_disk, 2);
   CHECK_EQ(g.menu_id, 0x11223344u);
   CHECK_EQ(g.verdict_st, CONSOLE_VERDICT_WORKS);
   CHECK_EQ(g.verdict_ste, CONSOLE_VERDICT_PATCHED);
@@ -102,6 +103,7 @@ int main(void) {
   CHECK_EQ(g.set_crc, 0x0F1E2D3Cu);
   CHECK(console_index_record('B', 1, &g));
   CHECK(strcmp(g.title, "Baal") == 0);
+  CHECK_EQ(g.game_disk, 1); /* the default */
   CHECK_EQ(g.verdict_st, CONSOLE_VERDICT_FAILS);
   CHECK_EQ(g.verdict_ste, CONSOLE_VERDICT_WORKS);
   CHECK_EQ(g.min_ram, 0);
@@ -139,6 +141,13 @@ int main(void) {
   CHECK_EQ(cat.tunes.crc, file_crc("/console/MUSIC/TUNES.IDX", &size));
   CHECK_EQ(cat.tunes.size, size);
   uint8_t junk[384] = {0};
+  CHECK(!console_catalog_parse(junk, sizeof junk, &cat));
+  CHECK_EQ(console_catalog_version(junk, sizeof junk), 0u);
+  /* Another layout's catalogue is recognised, and refused. */
+  memcpy(junk, "MDCC", 4);
+  junk[4] = 5;
+  junk[6] = 27;
+  CHECK_EQ(console_catalog_version(junk, sizeof junk), 5u);
   CHECK(!console_catalog_parse(junk, sizeof junk, &cat));
 
   /* A description, wrapped for the 6x8 font on the server. */

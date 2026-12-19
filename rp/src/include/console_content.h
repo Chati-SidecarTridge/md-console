@@ -56,7 +56,8 @@ typedef struct {
   uint32_t id;
   char title[41];
   char publisher[25];
-  char disk[21];
+  char disk[20];      /* the crackers' disk, 19 characters */
+  uint8_t game_disk;  /* the set's disk the game is on, 1-based */
   uint16_t year;
   uint8_t disks;
   uint8_t flags;
@@ -68,6 +69,10 @@ typedef struct {
   uint32_t crc[CONSOLE_CRCS];
   uint32_t set_crc; /* DISK/<xx>/<set>.SET's CRC-32 */
 } console_game_t;
+
+/* The layout this firmware reads (docs/content-layout.md), CATALOG.BIN's
+ * version. */
+#define CONSOLE_LAYOUT_VERSION 4
 
 /* CATALOG.BIN: the publication's serial and what each letter's index and
  * the tunes' list should be. */
@@ -137,6 +142,9 @@ bool console_index_record(char letter, unsigned k, console_game_t *out);
 bool console_catalog_read(console_catalog_t *out);
 bool console_catalog_parse(const uint8_t *data, unsigned len,
                            console_catalog_t *out);
+/* A catalogue's layout version (0: not a catalogue): another than
+ * CONSOLE_LAYOUT_VERSION means this firmware cannot read the publication. */
+unsigned console_catalog_version(const uint8_t *data, unsigned len);
 
 /* A game's description (GAME/<xx>/<id>.TXT): its lines, NUL-terminated; the
  * number of lines, 0 when there is none. */

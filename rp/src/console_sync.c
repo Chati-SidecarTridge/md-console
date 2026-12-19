@@ -32,6 +32,7 @@ typedef enum {
   SYNC_LETTERS, /* the changed letters' indexes, between the wants */
   SYNC_TUNES,   /* MUSIC/TUNES.NEW */
   SYNC_DONE,    /* up to date: the wants only */
+  SYNC_OUTDATED, /* the host publishes a layout this firmware cannot read */
 } sync_state_t;
 
 /* What the download on its way is. */
@@ -374,6 +375,14 @@ static void read_catalogue(uint32_t now) {
     f_read(&f, data, sizeof data, &got);
     f_close(&f);
   }
+  unsigned version = ok ? console_catalog_version(data, got) : 0;
+  if (version && version != CONSOLE_LAYOUT_VERSION) {
+    f_unlink(path); /* the card keeps what it has, readable */
+    DPRINTF("sync: the host publishes layout %u, this firmware reads %u\n", version,
+            (unsigned)CONSOLE_LAYOUT_VERSION);
+    s_state = SYNC_OUTDATED;
+    return;
+  }
   if (!ok || !console_catalog_parse(data, got, &s_fresh)) {
     f_unlink(path);
     fail(now, "the catalogue (not one)");
@@ -552,7 +561,11 @@ void console_sync_drop(const char *prefix) {
 const char *console_sync_fetching(void) { return s_get == GET_WANT ? s_want.path : ""; }
 
 bool console_sync_busy(void) {
-  return s_state != SYNC_DONE && s_state != SYNC_WAIT;
+  return s_state != SYNC_DONE && s_state != SYNC_WAIT && s_state != SYNC_OUTDATED;
+}
+
+const char *console_sync_status(void) {
+  return s_state == SYNC_OUTDATED ? "Update md-console for new games" : NULL;
 }
 
 bool console_sync_extra(const char *host_path, const char *dest) {

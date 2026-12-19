@@ -124,7 +124,8 @@ bool console_index_record(char letter, unsigned k, console_game_t *out) {
   out->id = le32(r);
   text_field(out->title, r + 4, 40);
   text_field(out->publisher, r + 44, 24);
-  text_field(out->disk, r + 68, 20);
+  text_field(out->disk, r + 68, 19);
+  out->game_disk = r[87] ? r[87] : 1;
   out->year = le16(r + 88);
   out->disks = r[90];
   out->flags = r[91];
@@ -147,7 +148,7 @@ static void listing(const uint8_t *p, console_listing_t *out) {
 
 bool console_catalog_parse(const uint8_t *d, unsigned len,
                            console_catalog_t *out) {
-  if (len < CATALOG_BYTES || memcmp(d, "MDCC", 4) != 0 || le16(d + 4) != 1 ||
+  if (console_catalog_version(d, len) != CONSOLE_LAYOUT_VERSION ||
       le16(d + 6) != CONSOLE_LETTERS_MAX) {
     return false;
   }
@@ -156,6 +157,10 @@ bool console_catalog_parse(const uint8_t *d, unsigned len,
   for (int i = 0; i < CONSOLE_LETTERS_MAX; i++) listing(d + 16 + 12 * i, &out->letter[i]);
   listing(d + 16 + 12 * CONSOLE_LETTERS_MAX, &out->tunes);
   return true;
+}
+
+unsigned console_catalog_version(const uint8_t *d, unsigned len) {
+  return len >= CATALOG_BYTES && memcmp(d, "MDCC", 4) == 0 ? le16(d + 4) : 0;
 }
 
 bool console_catalog_read(console_catalog_t *out) {

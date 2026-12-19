@@ -193,6 +193,12 @@ static void ahead_of(int li) {
   w->crc = rec.crc[CONSOLE_CRC_TIL];
 }
 
+static void refresh_ahead(void) {
+  s_nahead = 0;
+  ahead_of(s_li + 1); /* down is the way browsing usually goes */
+  ahead_of(s_li - 1);
+}
+
 static void enter_letter(int li) {
   s_li = li;
   s_count = s_counts[li] > 0
@@ -202,9 +208,7 @@ static void enter_letter(int li) {
   s_focus = s_focus_of[li] < s_count ? s_focus_of[li] : 0;
   s_scroll = console_row_scroll(s_focus);
   s_focus_at = now_ms();
-  s_nahead = 0;
-  ahead_of(li + 1); /* down is the way browsing usually goes */
-  ahead_of(li - 1);
+  refresh_ahead();
   DPRINTF("menu: letter %c, %d games\n", letter(), s_count);
 }
 
@@ -790,6 +794,7 @@ static void draw(void) {
    * up. */
   const char *credit = console_sound_credit();
   const char *net = console_net_status();
+  if (!net) net = console_sync_status();
   if (credit || net) {
     char line[64], text[80];
     if (credit) {
@@ -917,6 +922,8 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     if (li == s_li) {
       memset(s_tiles, 0, sizeof s_tiles); /* a tile may have changed */
       enter_letter(li);
+    } else if (li == s_li - 1 || li == s_li + 1) {
+      refresh_ahead(); /* a neighbour's list: its row can be looked ahead now */
     }
     return;
   }

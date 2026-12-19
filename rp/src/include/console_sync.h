@@ -55,6 +55,10 @@ bool console_sync_poll(uint32_t now_ms, console_arrival_t *out);
  * bar that counts it as it arrives. */
 const char *console_sync_fetching(void);
 
+/* A line for the screen when the cache cannot follow the host (it publishes
+ * a newer layout), NULL otherwise. */
+const char *console_sync_status(void);
+
 /* True while the catalogue is being brought up to date. */
 bool console_sync_busy(void);
 

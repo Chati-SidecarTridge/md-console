@@ -17,7 +17,7 @@ for sub in ("INDEX", "GAME/1C", "DISK/A1", "MUSIC", "TILE/B"):
 games = [
     {"id": 0x1CCEC09E, "title": "B17 Flying Fortress", "publisher": "Microprose", "group": "AUTOMATION",
      "disk": "AUTOMATION/AUTO453.st", "year": 1992, "disks": 2, "flags": 1 | 2 | 8 | 64, "menu_id": 0x11223344,
-     "verdict_st": 1, "verdict_ste": 2, "min_ram": 2, "menu_entry": 3, "set_id": 0xA1B2C3D4,
+     "verdict_st": 1, "verdict_ste": 2, "min_ram": 2, "menu_entry": 3, "set_id": 0xA1B2C3D4, "game_disk": 2,
      "crc_pic": 0x01020304, "crc_ply": 0, "crc_til": 0x05060708, "crc_txt": 0x090A0B0C, "crc_mnu": 0x0D0E0F10, "crc_set": 0x0F1E2D3C},
     {"id": 0xC19C3616, "title": "Baal", "publisher": "Psyclapse", "group": "AUTOMATION",
      "disk": "AUTOMATION/AUTO049.st", "year": 1989, "disks": 1, "flags": 2 | 4, "menu_id": 0,

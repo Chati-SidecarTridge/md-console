@@ -10,7 +10,7 @@ build/sample (gitignored). Standard library only.
     python3 tools/make_sample.py [--collection DIR] [--shots DIR] [--ym DIR]
                                  [--letters BT] [--out build/sample]
 
-The files follow docs/content-layout.md (version 3), the layout the collection's export publishes
+The files follow docs/content-layout.md (version 4), the layout the collection's export publishes
 and the RP reads: CATALOG.BIN, INDEX/<L>.IDX (128-byte records), GAME/<xx>/<id>.PIC/.PLY,
 MENU/<xx>/<menu>.MNU (sharded by the id's first two hex digits), TILE/<L>/<nn>.TIL (8 tiles a page), MUSIC/TUNES.IDX and MUSIC/<nn>.YMR. Two differences from a publication: game,
 menu and set ids are the crc32 of the folded title or disk name (the collection assigns stable
@@ -37,6 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
 VERSION = 1
 IDX_VERSION = 2  # 128-byte records: verdicts, the disk set, the files' CRC-32
+LAYOUT_VERSION = 4  # docs/content-layout.md, in CATALOG.BIN
 IDX_RECORD = 128
 PIC_VERSION = 2  # the ground and quiet colours in the header
 LETTERS = ["0"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
@@ -426,7 +427,7 @@ def item_path(con: Path, folder: str, ident: int, ext: str) -> Path:
 def idx_record(g) -> bytes:
     """A game's 128-byte index record (docs/content-layout.md)."""
     rec = (struct.pack("<I", g["id"]) + ascii_text(g["title"], 40) + ascii_text(g["publisher"], 24)
-           + ascii_text(disk_name(g["group"], g["disk"]), 20)
+           + ascii_text(disk_name(g["group"], g["disk"]), 19) + bytes([g.get("game_disk", 1)])
            + struct.pack("<HBBI", g["year"], g["disks"], g["flags"], g["menu_id"])
            + struct.pack("<BBBBI", g.get("verdict_st", 0), g.get("verdict_ste", 0), g.get("min_ram", 0),
                          g.get("menu_entry", 0), g.get("set_id", 0))
@@ -444,7 +445,7 @@ def idx_bytes(letter: str, entries) -> bytes:
 def catalog_bytes(serial: int, date: int, indexes: dict, tunes_idx: bytes) -> bytes:
     """CATALOG.BIN: the serial, then each letter's index (games, record size, size, CRC-32), 0 then
     A..Z, then the tunes' list."""
-    out = b"MDCC" + struct.pack("<HHII", 1, len(LETTERS), serial, date)
+    out = b"MDCC" + struct.pack("<HHII", LAYOUT_VERSION, len(LETTERS), serial, date)
     for letter in LETTERS:
         data = indexes[letter]
         games_n = struct.unpack_from("<H", data, 6)[0]

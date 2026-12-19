@@ -173,7 +173,8 @@ class Index(unittest.TestCase):
         r = blob[16:]
         self.assertEqual(struct.unpack("<I", r[:4])[0], 0x12345678)
         self.assertEqual(r[4:44].rstrip(b"\0"), b"Cafe Game")
-        self.assertEqual(r[68:88].rstrip(b"\0"), b"D-Bug 12")
+        self.assertEqual(r[68:87].rstrip(b"\0"), b"D-Bug 12")
+        self.assertEqual(r[87], 1)  # the set's disk the game is on (layout 4)
         self.assertEqual(struct.unpack("<HBBI", r[88:96]), (1990, 2, 14, 7))
 
 
