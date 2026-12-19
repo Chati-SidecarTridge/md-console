@@ -219,6 +219,13 @@ bool console_net_fetch(const char *path, const char *dest, uint32_t size,
   return true;
 }
 
+uint32_t console_net_bytes(void) {
+  if (s_fetch != CONSOLE_FETCH_BUSY) return 0;
+  download_stats_t st;
+  download_getStats(&st);
+  return st.bytes;
+}
+
 void console_net_cancel(void) {
   if (s_fetch == CONSOLE_FETCH_BUSY) download_cancel();
 }

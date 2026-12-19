@@ -37,4 +37,11 @@ void console_sound_toggle_music(void);
  * ago, or NULL. */
 const char *console_sound_credit(void);
 
+/* The next tune not on the card yet, while one plays (the lowest of the
+ * download's wants): false when none is wanted. */
+#include "console_sync.h"
+bool console_sound_wanted(console_want_t *w);
+/* A wanted file arrived: the next missing tune is looked for again. */
+void console_sound_arrived(const char *path);
+
 #endif /* CONSOLE_SOUND_H */

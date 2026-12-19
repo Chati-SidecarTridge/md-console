@@ -150,9 +150,14 @@ static menu_mode_t s_mode = MODE_BROWSE;
 static const char *s_shot_kind[SHOTS_MAX];
 static int s_shots, s_shot; /* the shots, the one on screen */
 static bool s_shot_loaded;
-static uint32_t s_disks_from; /* when the stand-in's "download" began */
 static bool s_disks_logged;
-#define STAND_IN_DISK_MS 2000u
+/* The preview's disk set (DISK/<xx>/<set>.SET) and which disks are on the
+ * card; its description's lines (GAME/<xx>/<id>.TXT). */
+static console_set_t s_set;
+static bool s_set_loaded;
+static bool s_disk_here[CONSOLE_SET_DISKS_MAX];
+static char s_text[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1];
+static int s_text_lines;
 
 static const char *const k_names[] = {"UP", "DOWN", "LEFT", "RIGHT", "FIRE"};
 /* Until a picture brings its own: greys, white at 15, with the ground and
@@ -168,6 +173,26 @@ static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 static char letter(void) { return console_rail_letter(s_li); }
 
 /* The letter in view: its ids and flags in one pass, its focus as left. */
+/* The rows above and below, one step ahead: the tile page around each
+ * neighbouring letter's focus, worked out when a letter is entered. */
+static console_want_t s_ahead[2];
+static int s_nahead;
+
+static void ahead_of(int li) {
+  if (li < 0 || li >= CONSOLE_LETTERS || s_counts[li] <= 0) return;
+  char c = console_rail_letter(li);
+  int k = s_focus_of[li] < s_counts[li] ? s_focus_of[li] : 0;
+  console_game_t rec;
+  if (!console_index_record(c, (unsigned)k, &rec) || rec.crc[CONSOLE_CRC_TIL] == 0) return;
+  int page = k / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
+  int entries = s_counts[li] - first < (int)CONSOLE_TILES_A_PAGE ? s_counts[li] - first
+                                                                   : (int)CONSOLE_TILES_A_PAGE;
+  console_want_t *w = &s_ahead[s_nahead++];
+  snprintf(w->path, sizeof w->path, "TILE/%c/%02d.TIL", c, page);
+  w->size = CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries;
+  w->crc = rec.crc[CONSOLE_CRC_TIL];
+}
+
 static void enter_letter(int li) {
   s_li = li;
   s_count = s_counts[li] > 0
@@ -177,6 +202,9 @@ static void enter_letter(int li) {
   s_focus = s_focus_of[li] < s_count ? s_focus_of[li] : 0;
   s_scroll = console_row_scroll(s_focus);
   s_focus_at = now_ms();
+  s_nahead = 0;
+  ahead_of(li + 1); /* down is the way browsing usually goes */
+  ahead_of(li - 1);
   DPRINTF("menu: letter %c, %d games\n", letter(), s_count);
 }
 
@@ -576,7 +604,23 @@ static void show_shot(int k) {
   }
 }
 
+static void disk_path(char *out, int i);
+static void game_path(char *out, const char *dir, uint32_t id, const char *ext);
+
+/* The disk set, if it is on the card, and which of its disks are. */
+static void load_set(void) {
+  s_set_loaded = s_shown.set_crc != 0 && console_set_load(s_shown.set_id, &s_set);
+  for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
+    char rel[CONSOLE_WANT_PATH], path[CONSOLE_PATH_MAX];
+    FILINFO fi;
+    disk_path(rel, i);
+    console_content_file_path(rel, path);
+    s_disk_here[i] = f_stat(path, &fi) == FR_OK && fi.fsize == s_set.disk[i].size;
+  }
+}
+
 static void enter_preview(uint32_t now) {
+  (void)now;
   /* Seen, and its disks with it (the set's own recency), written now. */
   console_sync_seen(s_shown.set_id, false);
   console_sync_seen(s_shown.id, true);
@@ -587,8 +631,10 @@ static void enter_preview(uint32_t now) {
   if (s_shown.flags & CONSOLE_HAS_TITLE) s_shot_kind[s_shots++] = "PIC";
   if (s_shown.flags & CONSOLE_HAS_PLAY) s_shot_kind[s_shots++] = "PLY";
   if (s_shown.flags & CONSOLE_HAS_MENU) s_shot_kind[s_shots++] = "MNU";
-  s_disks_from = now;
   s_disks_logged = false;
+  memset(s_disk_here, 0, sizeof s_disk_here);
+  load_set();
+  s_text_lines = (s_shown.flags & CONSOLE_HAS_TEXT) ? console_description_load(s_shown.id, s_text) : 0;
   /* the same picture as the hero, whole: no fade */
   s_swap = SWAP_NONE;
   s_shot = 0;
@@ -602,23 +648,26 @@ static void enter_preview(uint32_t now) {
 
 static void leave_preview(void) {
   s_mode = MODE_BROWSE;
+  console_sync_drop("DISK/"); /* its disks are not needed now */
   /* the hero's rows were overwritten: load them again */
   s_has_shown = false;
   show_game(s_focus);
 }
 
-/* The stand-in for the disks: all there after two seconds a disk. */
-static uint32_t disks_done_ms(uint32_t now) { return now - s_disks_from; }
+/* Every disk of the set on the card. */
 static bool disks_here(uint32_t now) {
-  unsigned disks = s_shown.disks ? s_shown.disks : 1;
-  return disks_done_ms(now) >= disks * STAND_IN_DISK_MS;
+  (void)now;
+  if (!s_set_loaded) return false;
+  for (int i = 0; i < s_set.disks; i++) {
+    if (!s_disk_here[i]) return false;
+  }
+  return true;
 }
 
-/* The game's short description, wrapped to the strip's lines on the server:
- * none in the sample yet, so no lines. */
+/* The game's short description, wrapped to the strip's lines on the server. */
 static int description_lines(const char *lines[3]) {
-  (void)lines;
-  return 0;
+  for (int i = 0; i < s_text_lines; i++) lines[i] = s_text[i];
+  return s_text_lines;
 }
 
 static const char *shot_name(const char *kind) {
@@ -631,15 +680,30 @@ static const char *shot_name(const char *kind) {
  * white, its words white on the dark part and dark on the white part. */
 static void draw_action_bar(uint32_t now) {
   const int x0 = 8, y0 = 186, w = W - 16, h = 11;
-  unsigned disks = s_shown.disks ? s_shown.disks : 1;
   char label[32];
   int end = x0 + w;
-  if (!disks_here(now)) {
-    uint32_t done = disks_done_ms(now);
-    unsigned disk = done / STAND_IN_DISK_MS + 1;
-    end = x0 + (int)((uint64_t)w * done / (disks * STAND_IN_DISK_MS));
+  if (s_shown.set_crc == 0) {
+    snprintf(label, sizeof label, "No disks for this game");
+    end = x0;
+  } else if (!disks_here(now)) {
+    /* The bytes on the card, the disk on its way as it arrives. */
+    uint64_t total = 0, have = 0;
+    unsigned disk = 1, disks = s_set_loaded ? s_set.disks : (s_shown.disks ? s_shown.disks : 1);
+    const char *fetching = console_sync_fetching();
+    for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
+      char rel[CONSOLE_WANT_PATH];
+      disk_path(rel, i);
+      total += s_set.disk[i].size;
+      if (s_disk_here[i]) {
+        have += s_set.disk[i].size;
+        if (disk == (unsigned)i + 1) disk++;
+      } else if (strcmp(fetching, rel) == 0) {
+        have += console_net_bytes();
+      }
+    }
+    end = x0 + (total ? (int)((uint64_t)w * have / total) : 0);
     if (disks > 1) {
-      snprintf(label, sizeof label, "Getting disk %u of %u", disk, disks);
+      snprintf(label, sizeof label, "Getting disk %u of %u", disk > disks ? disks : disk, disks);
     } else {
       snprintf(label, sizeof label, "Getting the disk");
     }
@@ -758,6 +822,53 @@ static void game_path(char *out, const char *dir, uint32_t id, const char *ext) 
            (unsigned long)id, ext);
 }
 
+static void disk_path(char *out, int i) {
+  snprintf(out, CONSOLE_WANT_PATH, "DISK/%02lX/%08lX.D%02d", (unsigned long)(s_shown.set_id >> 24),
+           (unsigned long)s_shown.set_id, i + 1);
+}
+
+/* A shot's file: the title or play screen by the game's id, the crackers'
+ * menu by its menu id. */
+static void shot_path(char *out, const char *kind) {
+  bool menu = strcmp(kind, "MNU") == 0;
+  game_path(out, menu ? "MENU" : "GAME", menu ? s_shown.menu_id : s_shown.id, kind);
+}
+
+static uint32_t shot_crc(const char *kind) {
+  return s_shown.crc[strcmp(kind, "PIC") == 0   ? CONSOLE_CRC_PIC
+                     : strcmp(kind, "PLY") == 0 ? CONSOLE_CRC_PLY
+                                                : CONSOLE_CRC_MNU];
+}
+
+/* In a preview, most wanted first: the shot on screen, the other shots, the
+ * description, the disk set, its disks. */
+static int preview_wants(console_want_t *w, int n) {
+  char path[CONSOLE_WANT_PATH];
+  if (s_shots && !s_shot_loaded) {
+    shot_path(path, s_shot_kind[s_shot]);
+    want(w, &n, path, PIC_FILE_BYTES, shot_crc(s_shot_kind[s_shot]));
+  }
+  for (int k = 0; k < s_shots; k++) {
+    shot_path(path, s_shot_kind[k]);
+    want(w, &n, path, PIC_FILE_BYTES, shot_crc(s_shot_kind[k]));
+  }
+  if ((s_shown.flags & CONSOLE_HAS_TEXT) && s_text_lines == 0) {
+    game_path(path, "GAME", s_shown.id, "TXT");
+    want(w, &n, path, 158u, s_shown.crc[CONSOLE_CRC_TXT]);
+  }
+  if (s_shown.set_crc && !s_set_loaded) {
+    unsigned disks = s_shown.disks ? s_shown.disks : 1;
+    game_path(path, "DISK", s_shown.set_id, "SET");
+    want(w, &n, path, 16u + 32u * disks, s_shown.set_crc);
+  }
+  for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
+    if (s_disk_here[i]) continue;
+    disk_path(path, i);
+    want(w, &n, path, s_set.disk[i].size, s_set.disk[i].crc);
+  }
+  return n;
+}
+
 static void page_path(char *out, int page) {
   snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", letter(), page);
 }
@@ -767,7 +878,8 @@ static void page_path(char *out, int page) {
 static int wants(console_want_t *w) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
-  if (s_mode != MODE_PREVIEW && s_has_shown && !s_hero_picture &&
+  if (s_mode == MODE_PREVIEW) return preview_wants(w, n);
+  if (s_has_shown && !s_hero_picture &&
       (s_shown.flags & CONSOLE_HAS_TITLE)) {
     game_path(path, "GAME", s_shown.id, "PIC");
     want(w, &n, path, PIC_FILE_BYTES, s_shown.crc[CONSOLE_CRC_PIC]);
@@ -784,11 +896,20 @@ static int wants(console_want_t *w) {
       want(w, &n, path, CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries, t->crc);
     }
   }
+  /* Then one step ahead, unless the card is short of space. */
+  for (int i = 0; i < s_nahead && !console_sync_low_space(); i++) {
+    want(w, &n, s_ahead[i].path, s_ahead[i].size, s_ahead[i].crc);
+  }
+  console_want_t tune; /* last: the next tune while one plays */
+  if (!console_sync_low_space() && console_sound_wanted(&tune)) {
+    want(w, &n, tune.path, tune.size, tune.crc);
+  }
   return n;
 }
 
 /* A file that arrived: the tile or the picture it belongs to, again. */
 static void arrived(const console_arrival_t *a, uint32_t now) {
+  if (a->letter < 0) console_sound_arrived(a->path);
   if (a->letter >= 0) {
     int li = a->letter;
     s_counts[li] = console_index_count(console_rail_letter(li));
@@ -800,6 +921,24 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     return;
   }
   char path[CONSOLE_WANT_PATH];
+  if (s_mode == MODE_PREVIEW) {
+    if (s_shots && !s_shot_loaded) {
+      shot_path(path, s_shot_kind[s_shot]);
+      if (strcmp(path, a->path) == 0) {
+        show_shot(s_shot);
+        cut_palette();
+      }
+    }
+    game_path(path, "GAME", s_shown.id, "TXT");
+    if (strcmp(path, a->path) == 0) s_text_lines = console_description_load(s_shown.id, s_text);
+    game_path(path, "DISK", s_shown.set_id, "SET");
+    if (strcmp(path, a->path) == 0) load_set();
+    for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
+      disk_path(path, i);
+      if (strcmp(path, a->path) == 0) s_disk_here[i] = true;
+    }
+    return;
+  }
   for (int i = 0; i < TILE_CACHE; i++) {
     tile_slot_t *t = &s_tiles[i];
     if (!t->loaded || !t->missing || t->letter != letter()) continue;

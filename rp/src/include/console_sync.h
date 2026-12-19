@@ -51,6 +51,10 @@ void console_sync_wants(const console_want_t *wants, int n);
  * when something arrived. */
 bool console_sync_poll(uint32_t now_ms, console_arrival_t *out);
 
+/* The path of the wanted file on its way ("" when none), for a progress
+ * bar that counts it as it arrives. */
+const char *console_sync_fetching(void);
+
 /* True while the catalogue is being brought up to date. */
 bool console_sync_busy(void);
 

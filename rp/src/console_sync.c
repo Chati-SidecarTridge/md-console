@@ -49,6 +49,7 @@ static int s_focus = 1;    /* the letter in view */
 static console_want_t s_wants[CONSOLE_WANTS_MAX];
 static int s_nwants;
 static console_want_t s_want; /* the one on its way */
+static bool s_dropped;        /* it was dropped: not a failure to remember */
 
 /* Files known to be on the card (so the card is not asked every frame),
  * and files that failed lately (so one never starves the rest). */
@@ -455,7 +456,8 @@ static bool finished(uint32_t now, console_fetch_t r, console_arrival_t *out) {
       snprintf(out->path, sizeof out->path, "%s", s_want.path);
       return true;
     }
-    mark_failed(&s_want, now);
+    if (!s_dropped) mark_failed(&s_want, now); /* a drop is wanted again at once */
+    s_dropped = false;
     return false;
   }
   if (r == CONSOLE_FETCH_FAILED) {
@@ -542,9 +544,12 @@ void console_sync_wants(const console_want_t *wants, int n) {
 void console_sync_drop(const char *prefix) {
   if (s_get == GET_WANT && strncmp(s_want.path, prefix, strlen(prefix)) == 0) {
     DPRINTF("sync: dropping %s\n", s_want.path);
+    s_dropped = true;
     console_net_cancel();
   }
 }
+
+const char *console_sync_fetching(void) { return s_get == GET_WANT ? s_want.path : ""; }
 
 bool console_sync_busy(void) {
   return s_state != SYNC_DONE && s_state != SYNC_WAIT;
