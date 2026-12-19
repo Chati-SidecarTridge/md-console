@@ -20,6 +20,7 @@
 #define CONSOLE_HAS_PLAY 0x10u
 #define CONSOLE_HAS_MENU 0x20u
 #define CONSOLE_HAS_TEXT 0x40u
+#define CONSOLE_HAS_STEPS 0x80u /* the crackers' menu steps, in the .TXT */
 
 /* A verdict on one machine, as the collection's tests gave it. */
 #define CONSOLE_VERDICT_UNTESTED 0u
@@ -72,7 +73,7 @@ typedef struct {
 
 /* The layout this firmware reads (docs/content-layout.md), CATALOG.BIN's
  * version. */
-#define CONSOLE_LAYOUT_VERSION 4
+#define CONSOLE_LAYOUT_VERSION 5
 
 /* CATALOG.BIN: the publication's serial and what each letter's index and
  * the tunes' list should be. */
@@ -100,8 +101,9 @@ typedef struct {
 } console_set_t;
 
 /* A description: up to 3 lines of up to 50 characters, wrapped on the
- * server for the 6x8 font. */
+ * server for the 6x8 font; the crackers' menu steps, up to 4 more. */
 #define CONSOLE_TEXT_LINES 3
+#define CONSOLE_STEP_LINES 4
 #define CONSOLE_TEXT_LINE 50
 
 /* An entry of MUSIC/TUNES.IDX. */
@@ -150,6 +152,10 @@ unsigned console_catalog_version(const uint8_t *data, unsigned len);
  * number of lines, 0 when there is none. */
 int console_description_load(uint32_t id,
                              char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]);
+
+/* The crackers' menu steps from the same file: their lines, NUL-terminated;
+ * the number of lines, 0 when there are none. */
+int console_steps_load(uint32_t id, char lines[CONSOLE_STEP_LINES][CONSOLE_TEXT_LINE + 1]);
 
 /* A disk set (DISK/<xx>/<set>.SET). */
 bool console_set_load(uint32_t set_id, console_set_t *out);

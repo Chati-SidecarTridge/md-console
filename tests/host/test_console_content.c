@@ -91,7 +91,7 @@ int main(void) {
   CHECK_EQ(console_index_load('B', ids, flags, 4), 2);
   CHECK_EQ(ids[0], 0x1CCEC09Eu);
   CHECK_EQ(ids[1], 0xC19C3616u);
-  CHECK_EQ(flags[0], 1 | 2 | 8 | 64);
+  CHECK_EQ(flags[0], 1 | 2 | 8 | 64 | 128);
   console_game_t g;
   CHECK(console_index_record('B', 0, &g));
   CHECK(strcmp(g.title, "B17 Flying Fortress") == 0);
@@ -156,9 +156,9 @@ int main(void) {
   CHECK_EQ(console_catalog_version(junk, sizeof junk), 0u);
   /* Another layout's catalogue is recognised, and refused. */
   memcpy(junk, "MDCC", 4);
-  junk[4] = 5;
+  junk[4] = 6;
   junk[6] = 27;
-  CHECK_EQ(console_catalog_version(junk, sizeof junk), 5u);
+  CHECK_EQ(console_catalog_version(junk, sizeof junk), 6u);
   CHECK(!console_catalog_parse(junk, sizeof junk, &cat));
 
   /* A description, wrapped for the 6x8 font on the server. */
@@ -168,6 +168,11 @@ int main(void) {
   CHECK(strcmp(lines[1], "navigate, aim and defend the B-17 through ten") == 0);
   CHECK(strcmp(lines[2], "missions, each one longer.") == 0);
   CHECK_EQ(console_description_load(0xC19C3616, lines), 0); /* none */
+  char steps[CONSOLE_STEP_LINES][CONSOLE_TEXT_LINE + 1];
+  CHECK_EQ(console_steps_load(0x1CCEC09E, steps), 2);
+  CHECK(strcmp(steps[0], "Open MENU_011.PRG on the desktop, press 1, then N,") == 0);
+  CHECK(strcmp(steps[1], "then Space, then fire.") == 0);
+  CHECK_EQ(console_steps_load(0xC19C3616, steps), 0);
 
   /* A disk set: its disks in order, sizes, checksums, labels, writes. */
   console_set_t set;

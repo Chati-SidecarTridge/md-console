@@ -16,7 +16,7 @@
 #define CATALOG_BYTES 384u
 #define SET_HEADER 16u
 #define SET_DISK_BYTES 32u
-#define TEXT_BYTES 158u /* an 8-byte header, 3 lines of 50 */
+#define TEXT_BYTES 358u /* an 8-byte header, 3 description and 4 step lines of 50 */
 #define TUNES_HEADER 16u
 #define TUNES_ENTRY 80u
 #define PIC_HEADER 16u
@@ -170,19 +170,29 @@ bool console_catalog_read(console_catalog_t *out) {
   return read_at(path, 0, d, sizeof d) && console_catalog_parse(d, sizeof d, out);
 }
 
-int console_description_load(uint32_t id,
-                             char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]) {
+/* `first` lines into the file, up to `most`; the count at header byte `at`. */
+static int text_load(uint32_t id, unsigned at, unsigned first, unsigned most,
+                     char (*lines)[CONSOLE_TEXT_LINE + 1]) {
   char path[PATH_MAX_LEN];
   uint8_t d[TEXT_BYTES];
   console_item_path("GAME", id, "TXT", path);
-  if (!read_at(path, 0, d, sizeof d) || memcmp(d, "MDCD", 4) != 0 ||
-      le16(d + 4) != 1 || d[6] < 1 || d[6] > CONSOLE_TEXT_LINES) {
+  if (!read_at(path, 0, d, sizeof d) || memcmp(d, "MDCD", 4) != 0 || le16(d + 4) != 2 ||
+      d[6] > CONSOLE_TEXT_LINES || d[7] > CONSOLE_STEP_LINES || d[at] > most) {
     return 0;
   }
-  for (int i = 0; i < d[6]; i++) {
-    text_field(lines[i], d + 8 + CONSOLE_TEXT_LINE * i, CONSOLE_TEXT_LINE);
+  for (unsigned i = 0; i < d[at]; i++) {
+    text_field(lines[i], d + 8 + CONSOLE_TEXT_LINE * (first + i), CONSOLE_TEXT_LINE);
   }
-  return d[6];
+  return d[at];
+}
+
+int console_description_load(uint32_t id,
+                             char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1]) {
+  return text_load(id, 6, 0, CONSOLE_TEXT_LINES, lines);
+}
+
+int console_steps_load(uint32_t id, char lines[CONSOLE_STEP_LINES][CONSOLE_TEXT_LINE + 1]) {
+  return text_load(id, 7, CONSOLE_TEXT_LINES, CONSOLE_STEP_LINES, lines);
 }
 
 bool console_set_load(uint32_t set_id, console_set_t *out) {

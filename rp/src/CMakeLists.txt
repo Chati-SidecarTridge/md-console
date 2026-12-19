@@ -127,6 +127,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         emul.c
         console_input.c
         console_menu.c
+        console_launch.c
         console_content.c
         console_draw.c
         crc32.c

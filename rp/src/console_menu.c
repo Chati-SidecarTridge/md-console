@@ -8,6 +8,7 @@
  *              colours. Up and down change letter, left and right move
  *              through it; the controls are read once a frame and logged.
  */
+#include "console_launch.h"
 #include "console_menu.h"
 
 #include <stdint.h>
@@ -168,6 +169,15 @@ static bool s_set_loaded;
 static bool s_disk_here[CONSOLE_SET_DISKS_MAX];
 static char s_text[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1];
 static int s_text_lines;
+static char s_steps[CONSOLE_STEP_LINES][CONSOLE_TEXT_LINE + 1]; /* the crackers' menu's */
+static int s_step_lines;
+
+/* The game's text (GAME/<xx>/<id>.TXT): its description and steps. */
+static void load_text(void) {
+  bool has = s_shown.flags & (CONSOLE_HAS_TEXT | CONSOLE_HAS_STEPS);
+  s_text_lines = has ? console_description_load(s_shown.id, s_text) : 0;
+  s_step_lines = has ? console_steps_load(s_shown.id, s_steps) : 0;
+}
 
 static const char *const k_names[] = {"UP", "DOWN", "LEFT", "RIGHT", "FIRE"};
 /* Until a picture brings its own: greys, white at 15, with the ground and
@@ -486,6 +496,10 @@ static void act(const console_action_t *a, uint32_t now) {
                 s_shown.title);
         console_sound_effect(
             disks_here(now) ? CONSOLE_SND_PLAY : CONSOLE_SND_DENIED, 0);
+        if (disks_here(now)) {
+          console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus)};
+          console_launch_go(&launch);
+        }
         return;
       default:
         break;
@@ -720,7 +734,7 @@ static void enter_preview(uint32_t now) {
   s_disks_logged = false;
   memset(s_disk_here, 0, sizeof s_disk_here);
   load_set();
-  s_text_lines = (s_shown.flags & CONSOLE_HAS_TEXT) ? console_description_load(s_shown.id, s_text) : 0;
+  load_text();
   /* the same picture as the hero, whole: no fade */
   s_swap = SWAP_NONE;
   s_shot = 0;
@@ -965,9 +979,9 @@ static int preview_wants(console_want_t *w, int n) {
     shot_path(path, s_shot_kind[k]);
     want(w, &n, path, PIC_FILE_BYTES, shot_crc(s_shot_kind[k]));
   }
-  if ((s_shown.flags & CONSOLE_HAS_TEXT) && s_text_lines == 0) {
+  if ((s_shown.flags & (CONSOLE_HAS_TEXT | CONSOLE_HAS_STEPS)) && s_text_lines + s_step_lines == 0) {
     game_path(path, "GAME", s_shown.id, "TXT");
-    want(w, &n, path, 158u, s_shown.crc[CONSOLE_CRC_TXT]);
+    want(w, &n, path, 358u, s_shown.crc[CONSOLE_CRC_TXT]);
   }
   if (s_shown.set_crc && !s_set_loaded) {
     unsigned disks = s_shown.disks ? s_shown.disks : 1;
@@ -1046,7 +1060,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
       }
     }
     game_path(path, "GAME", s_shown.id, "TXT");
-    if (strcmp(path, a->path) == 0) s_text_lines = console_description_load(s_shown.id, s_text);
+    if (strcmp(path, a->path) == 0) load_text();
     game_path(path, "DISK", s_shown.set_id, "SET");
     if (strcmp(path, a->path) == 0) load_set();
     for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
