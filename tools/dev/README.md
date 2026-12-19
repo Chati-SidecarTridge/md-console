@@ -296,7 +296,7 @@ release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04),
 emulation's, so in fast-forward a `sleep` of the script is many seconds of the firmware's time:
 a script that photographs something timed (`preview.exp`, the disks arriving) needs it.
 md-console's scripts, all with `--sd build/sample`: `menu-controls.exp`, `hero-row.exp`,
-`browse-letters.exp`, `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
+`browse-letters.exp`, `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes), `music-key.exp` (`--sound`: M off, a cold reset keeps it, M on), `builtin-tune.exp` (`--sound --realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound --realtime`: a warm reset, the tune plays on), `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
 walk through B and T and their previews, to watch), and `missing-letter.exp` with a copy of the
 sample without `console/INDEX/Q.IDX`.
 

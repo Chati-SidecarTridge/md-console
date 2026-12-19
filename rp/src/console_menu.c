@@ -14,10 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "cart_shared.h"
 #include "console_content.h"
 #include "console_draw.h"
 #include "console_input.h"
 #include "console_layout.h"
+#include "console_sound.h"
+#include "constants.h"
 #include "debug.h"
 #include "fb.h"
 #include "fb_blit.h"
@@ -39,6 +42,7 @@
 #define ROW_Y 150
 #define ROW_TOP 146 /* the row's band, the focus frame included */
 #define ROW_BOTTOM 192
+#define CREDIT_Y 192 /* the tune's credit, under the row */
 #define ROW_SLIDE 52 /* a new letter's row slides in from this far */
 #define TITLE_2X_CHARS 19 /* 2x fits 19 characters across the screen */
 #define HERO_DWELL_MS 120 /* the hero follows a focus that stays this long */
@@ -48,7 +52,7 @@
 #endif
 #define NO_GAME 0xFFFFFFFFu
 
-#define MAX_LETTER_GAMES 320 /* S, the largest letter, holds 295 */
+#define MAX_LETTER_GAMES CART_LETTER_GAMES_MAX
 #define TILE_CACHE 6         /* the tiles on screen, one more while scrolling */
 
 typedef struct {
@@ -65,8 +69,12 @@ static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
 static int s_li;                      /* the letter in view */
 static int s_count;                   /* its games (0 when its index is not here) */
-static uint32_t s_ids[MAX_LETTER_GAMES];
-static uint8_t s_flags[MAX_LETTER_GAMES];
+/* The letter's ids and flags, in the cartridge window's free arena
+ * (cart_shared.h): RP-only memory the ST never reads. */
+#define s_ids                                                                 \
+  ((uint32_t *)((uint8_t *)__rom_in_ram_start__ + CART_LETTER_IDS_OFFSET))
+#define s_flags                                                               \
+  ((uint8_t *)__rom_in_ram_start__ + CART_LETTER_FLAGS_OFFSET)
 static int s_focus;
 static int s_scroll, s_slide;
 static uint32_t s_focus_at; /* when the focus last changed */
@@ -296,11 +304,13 @@ static void act(const console_action_t *a, uint32_t now) {
                  s_shots;
           change_picture(SWAP_SHOT, shot);
         }
+        console_sound_effect(s_shots > 1 ? CONSOLE_SND_MOVE : CONSOLE_SND_EDGE, 0);
         break;
       }
       case CONSOLE_UP:
         DPRINTF("menu: UP in the preview, back at %c %d\n", letter(),
                 s_focus + 1);
+        console_sound_effect(CONSOLE_SND_BACK, 0);
         /* The title screen's palette is the hero's: no fade for it. */
         if (s_swap == SWAP_NONE && s_shot == 0 && s_shots &&
             strcmp(s_shot_kind[0], "PIC") == 0) {
@@ -313,6 +323,8 @@ static void act(const console_action_t *a, uint32_t now) {
       case CONSOLE_FIRE:
         DPRINTF("menu: %s %s\n", disks_here(now) ? "PLAY" : "FIRE not ready,",
                 s_shown.title);
+        console_sound_effect(
+            disks_here(now) ? CONSOLE_SND_PLAY : CONSOLE_SND_DENIED, 0);
         return;
       default:
         break;
@@ -348,9 +360,21 @@ static void act(const console_action_t *a, uint32_t now) {
         enter_preview(now);
         DPRINTF("menu: FIRE at %c %d, preview of %s\n", letter(), s_focus + 1,
                 s_shown.title);
+        console_sound_effect(CONSOLE_SND_OPEN, 0);
         return;
       }
+      console_sound_effect(CONSOLE_SND_DENIED, 0);
       break;
+  }
+  /* A step, a fast step, a new letter's note, or the end of the way. */
+  if (a->button == CONSOLE_LEFT || a->button == CONSOLE_RIGHT) {
+    console_sound_effect(s_focus == focus ? CONSOLE_SND_EDGE
+                         : a->fast        ? CONSOLE_SND_FAST
+                                          : CONSOLE_SND_MOVE,
+                         0);
+  } else if (a->button == CONSOLE_UP || a->button == CONSOLE_DOWN) {
+    console_sound_effect(s_li == li ? CONSOLE_SND_EDGE : CONSOLE_SND_LETTER,
+                         s_li + 1);
   }
   if (s_focus != focus || s_li != li) s_focus_at = now;
   DPRINTF("menu: %s%s at %c %d\n", k_names[a->button], a->fast ? " (fast)" : "",
@@ -360,6 +384,10 @@ static void act(const console_action_t *a, uint32_t now) {
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
+    if (k.scancode == CONSOLE_SCAN_MUSIC) {
+      if (k.is_press) console_sound_toggle_music();
+      continue;
+    }
     console_input_key(&s_input, k.scancode, k.is_press, now);
   }
   ikbd_joystick_t j0, j1;
@@ -621,6 +649,13 @@ static void draw(void) {
   draw_hero();
   draw_rail();
   draw_position();
+  const char *credit = console_sound_credit();
+  if (credit) {
+    char line[48], text[80];
+    snprintf(text, sizeof text, "Music: %s", credit);
+    fit(line, sizeof line, text, W - 16);
+    console_draw_text(line, 8, CREDIT_Y, 1, s_quiet, -1);
+  }
 }
 
 void console_menu_frame(void) {
@@ -631,6 +666,7 @@ void console_menu_frame(void) {
     if (!s_disks_logged && disks_here(now)) {
       s_disks_logged = true;
       DPRINTF("menu: disks of %s here\n", s_shown.title);
+      console_sound_effect(CONSOLE_SND_READY, 0);
     }
     draw_preview(now);
     publish();

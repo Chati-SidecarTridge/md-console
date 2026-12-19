@@ -1,0 +1,60 @@
+/**
+ * File: console_ym.h
+ * Description: One VBL of md-console's sound on the ST's YM2149: the
+ *              tune's frame of registers, the music's fade, and a menu
+ *              sound that takes channel C for its frames. Plain C, no SDK:
+ *              tests/host/test_console_ym.c.
+ */
+#ifndef CONSOLE_YM_H
+#define CONSOLE_YM_H
+
+#include <stdint.h>
+
+#define CONSOLE_YM_REGS 14        /* registers 0..13 a frame, as a tune stores them */
+#define CONSOLE_YM_NO_WRITE 255u  /* register 13: no write (it restarts the envelope) */
+#define CONSOLE_YM_FADE_ONE 100   /* the music at full volume */
+#define CONSOLE_YM_FADE_STEP 4    /* a fade's step a VBL: half a second end to end */
+#define CONSOLE_YM_FX_MAX 12      /* the longest menu sound, in VBLs */
+
+typedef enum {
+  CONSOLE_SND_MOVE,   /* a step left or right */
+  CONSOLE_SND_FAST,   /* a step of a fast repeat: softer */
+  CONSOLE_SND_LETTER, /* a new letter: its pitch rises from 0 to Z */
+  CONSOLE_SND_EDGE,   /* the end of a row */
+  CONSOLE_SND_OPEN,   /* the preview opens */
+  CONSOLE_SND_BACK,   /* back to browsing */
+  CONSOLE_SND_PLAY,   /* the game starts */
+  CONSOLE_SND_DENIED, /* fire cannot act yet */
+  CONSOLE_SND_READY,  /* the disks have arrived */
+  CONSOLE_SND_COUNT
+} console_sound_t;
+
+typedef struct {
+  uint16_t period; /* channel C's tone period */
+  uint8_t volume;  /* 0..15 */
+  uint8_t noise;   /* the noise period, 0: no noise */
+} console_ym_step_t;
+
+typedef struct {
+  console_ym_step_t fx[CONSOLE_YM_FX_MAX];
+  uint8_t fx_len, fx_at;
+  int fade, fade_target; /* 0..CONSOLE_YM_FADE_ONE */
+} console_ym_t;
+
+void console_ym_init(console_ym_t *ym);
+
+/* Start a menu sound, cutting off the one playing; `arg` is the letter's
+ * place on the rail (0..26) for CONSOLE_SND_LETTER. */
+void console_ym_sound(console_ym_t *ym, console_sound_t sound, int arg);
+
+/* Fade the music towards `target` (0..CONSOLE_YM_FADE_ONE). */
+void console_ym_fade_to(console_ym_t *ym, int target);
+
+/* One VBL's registers into regs[CONSOLE_YM_REGS]: the tune's frame (NULL:
+ * no music), faded, with the menu sound on channel C; register 13 is
+ * CONSOLE_YM_NO_WRITE when it must not be written. Register 7 always keeps
+ * both I/O ports as outputs (port A selects the ST's floppy drive). */
+void console_ym_vbl(console_ym_t *ym, const uint8_t *tune,
+                    uint8_t regs[CONSOLE_YM_REGS]);
+
+#endif /* CONSOLE_YM_H */
