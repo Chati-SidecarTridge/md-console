@@ -81,8 +81,11 @@ void console_sync_drop(const char *prefix);
  * RECENT.BIN now rather than at the next due time. */
 void console_sync_seen(uint32_t id, bool save);
 
-/* A game played: its disks are never removed. */
+/* A game played: its disks (its set's id) are never removed. */
 void console_sync_played(uint32_t id);
+
+/* RECENT.BIN written now: before a launch restarts the RP. */
+void console_sync_save_now(void);
 
 /* Bytes written to the card by a download, for the free-space count. */
 void console_sync_wrote(uint32_t bytes);

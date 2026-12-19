@@ -263,6 +263,20 @@ static void mark_ready(uint32_t id, char c) {
   DPRINTF("menu: %08lX ready to play, %d games ready\n", (unsigned long)id, s_nready);
 }
 
+/* The game played: the most recent of the ready games (READY.BIN's last),
+ * where the menu starts after the way back. */
+static void mark_played(uint32_t id, char c) {
+  int at = -1;
+  for (int i = 0; i < s_nready; i++) {
+    if (s_ready[i].id == id) at = i;
+  }
+  if (at >= 0) {
+    memmove(s_ready + at, s_ready + at + 1, sizeof s_ready[0] * (s_nready - at - 1));
+    s_nready--;
+  }
+  mark_ready(id, c);
+}
+
 static void enter_letter(int li) {
   s_li = li;
   if (li == READY_ROW) {
@@ -387,6 +401,7 @@ void console_menu_init(bool card) {
   /* Start at the games ready to play when there are any, else at A when it
    * is there, else at the first letter that is. */
   s_nready = console_ready_load(s_ready, CONSOLE_READY_MAX);
+  s_ready_focus = s_nready > 0 ? s_nready - 1 : 0; /* the last played, or ready */
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   if (s_nready > 0) {
     enter_letter(READY_ROW);
@@ -502,6 +517,10 @@ static void act_launch(const console_action_t *a) {
       }
       DPRINTF("menu: START %s\n", s_shown.title);
       console_launch_prepare_cancel();
+      /* After the way back the menu starts on it; its disks stay. */
+      mark_played(s_shown.id, game_letter(s_focus));
+      console_sync_played(s_shown.set_id);
+      console_sync_save_now();
       console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus)};
       console_launch_go(&launch);
       break;

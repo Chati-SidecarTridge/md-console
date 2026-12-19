@@ -116,6 +116,10 @@ void console_sync_played(uint32_t id) {
   s_recency_due = true;
 }
 
+void console_sync_save_now(void) {
+  if (!s_no_card) save_recency(time_us_32() / 1000u);
+}
+
 void console_sync_init(bool card) {
   uint8_t e[8];
   s_no_card = !card;
