@@ -24,10 +24,20 @@
 #define CONSOLE_PIC_W 320
 #define CONSOLE_PIC_H 200
 #define CONSOLE_PIC_ROW_BYTES (CONSOLE_PIC_W / 2)
-/* A tile: 64x40, its colours then its ghost's brightness, 4 bits each. */
+/* A tile: 64x40, its colours at 4 bits a pixel, then its ghost at a bit a
+ * pixel (dithered on the server: set for the quiet colour, clear for the
+ * ground; a row of 8 bytes, the left pixel in bit 7). */
 #define CONSOLE_TILE_W 64
 #define CONSOLE_TILE_H 40
 #define CONSOLE_TILE_BYTES (CONSOLE_TILE_W * CONSOLE_TILE_H / 2)
+#define CONSOLE_GHOST_BYTES (CONSOLE_TILE_W * CONSOLE_TILE_H / 8)
+
+/* The menu's two colours over a picture, chosen on the server: the ground
+ * (its darkest colour) and the quiet one (the nearest to mid-brightness). */
+typedef struct {
+  uint8_t ground;
+  uint8_t quiet;
+} console_roles_t;
 
 typedef struct {
   uint32_t id;
@@ -56,16 +66,16 @@ int console_index_load(char letter, uint32_t *ids, uint8_t *flags, int max);
 bool console_index_record(char letter, unsigned k, console_game_t *out);
 
 /* Rows [first_row, first_row + rows) of a game's picture, packed (160 bytes
- * a row), and its 16 palette words. `kind` is "PIC" (the title screen) or
+ * a row), its 16 palette words and the menu's two colours over it. `kind` is "PIC" (the title screen) or
  * "PLY" (a play screen) under GAME/, "MNU" (a crackers' menu, `id` the
  * menu's) under MENU/. */
 bool console_picture_load(uint32_t id, const char *kind, unsigned first_row,
                           unsigned rows, uint8_t *packed,
-                          uint16_t palette[16]);
+                          uint16_t palette[16], console_roles_t *roles);
 
-/* A game's tile: its colours and its ghost's brightness, packed. */
+/* A game's tile: its colours, packed, and its ghost's mask. */
 bool console_tile_load(uint32_t id, uint8_t colours[CONSOLE_TILE_BYTES],
-                       uint8_t ghost[CONSOLE_TILE_BYTES]);
+                       uint8_t ghost[CONSOLE_GHOST_BYTES]);
 
 /* A tune (MUSIC/NN.YMR): YM registers, CONSOLE_TUNE_REGS a frame, 50 a
  * second. */

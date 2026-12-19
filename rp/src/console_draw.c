@@ -78,11 +78,12 @@ void console_draw_dither(int x, int y, int w, int h, uint8_t colour) {
   }
 }
 
-static const uint8_t k_bayer[16] = {0, 8,  2, 10, 12, 4,  14, 6,
-                                    3, 11, 1, 9,  15, 7, 13, 5};
-
 static inline uint8_t nibble(const uint8_t *packed, int k) {
   return (k & 1) ? (packed[k >> 1] & 15u) : (packed[k >> 1] >> 4);
+}
+
+static inline bool ghost_bit(const uint8_t *mask, int k) {
+  return (mask[k >> 3] << (k & 7)) & 0x80u;
 }
 
 void console_draw_tile(const uint8_t *colours, const uint8_t *ghost, int x,
@@ -98,9 +99,7 @@ void console_draw_tile(const uint8_t *colours, const uint8_t *ghost, int x,
       if (in_colour) {
         c = nibble(colours, k);
       } else {
-        /* on when 1.5 + 14.5 g / 15 > bayer + 0.5, in integers */
-        int g = nibble(ghost, k);
-        c = 29 * g + 30 > 30 * k_bayer[(j & 3) * 4 + (i & 3)] ? quiet : ground;
+        c = ghost_bit(ghost, k) ? quiet : ground; /* dithered on the server */
       }
       fb_chunked_buffer[py * W + px] = c;
     }
@@ -129,30 +128,4 @@ void console_draw_frame(int x, int y, int w, int h, uint8_t colour) {
     put(x - 2, j, colour);
     put(x + w + 1, j, colour);
   }
-}
-
-/* Brightness of an ST colour word (3 bits a channel), 0..1000. */
-static int luma(uint16_t w) {
-  int r = (w >> 8) & 7, g = (w >> 4) & 7, b = w & 7;
-  return (299 * r + 587 * g + 114 * b) / 7;
-}
-
-void console_palette_roles(const uint16_t palette[16], uint8_t *ground,
-                           uint8_t *quiet) {
-  int dark = 0, best = -1, best_gap = 1 << 30;
-  for (int k = 1; k < 15; k++) {
-    if (luma(palette[k]) < luma(palette[dark])) dark = k;
-  }
-  for (int k = 0; k < 15; k++) {
-    if ((palette[k] & 0x777u) == (palette[dark] & 0x777u)) continue;
-    /* mid-brightness: 110 of 255 */
-    int gap = luma(palette[k]) - 431;
-    if (gap < 0) gap = -gap;
-    if (gap < best_gap) {
-      best_gap = gap;
-      best = k;
-    }
-  }
-  *ground = (uint8_t)dark;
-  *quiet = (uint8_t)(best >= 0 ? best : 15);
 }

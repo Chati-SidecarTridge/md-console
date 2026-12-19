@@ -61,7 +61,7 @@ typedef struct {
   bool missing;
   uint32_t used;
   uint8_t colours[CONSOLE_TILE_BYTES];
-  uint8_t ghost[CONSOLE_TILE_BYTES];
+  uint8_t ghost[CONSOLE_GHOST_BYTES];
 } tile_slot_t;
 
 static console_input_t s_input;
@@ -118,10 +118,13 @@ static bool s_disks_logged;
 #define STAND_IN_DISK_MS 2000u
 
 static const char *const k_names[] = {"UP", "DOWN", "LEFT", "RIGHT", "FIRE"};
-/* Until a picture brings its own: greys, white at 15. */
+/* Until a picture brings its own: greys, white at 15, with the ground and
+ * quiet colours the server's rule picks for them (the darkest, and the one
+ * nearest mid-brightness). */
 static const uint16_t k_grey[16] = {0x000, 0x111, 0x222, 0x333, 0x444, 0x555,
                                     0x666, 0x222, 0x333, 0x444, 0x555, 0x666,
                                     0x111, 0x222, 0x333, 0x777};
+static const console_roles_t k_grey_roles = {.ground = 0, .quiet = 3};
 
 static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 
@@ -141,10 +144,11 @@ static void enter_letter(int li) {
 }
 
 /* The picture's palette, what the screen shows once a fade ends. */
-static void set_palette(const uint16_t *p) {
+static void set_palette(const uint16_t *p, const console_roles_t *roles) {
   memcpy(s_palette, p, sizeof s_palette);
   s_palette[15] = 0x777;
-  console_palette_roles(s_palette, &s_ground, &s_quiet);
+  s_ground = roles->ground;
+  s_quiet = roles->quiet;
 }
 
 /* The picture's palette from this frame on. */
@@ -171,7 +175,7 @@ static void show_game(int k) {
   if (k < 0 || k >= s_count) {
     if (s_has_shown) {
       s_has_shown = false;
-      set_palette(k_grey);
+      set_palette(k_grey, &k_grey_roles);
     }
     return;
   }
@@ -179,10 +183,15 @@ static void show_game(int k) {
   if (!console_index_record(letter(), (unsigned)k, &s_shown)) return;
   s_has_shown = true;
   uint16_t pal[16];
+  console_roles_t roles;
   s_hero_picture = (s_shown.flags & CONSOLE_HAS_TITLE) &&
                    console_picture_load(s_shown.id, "PIC", HERO_FIRST_ROW,
-                                        HERO_ROWS, s_hero, pal);
-  set_palette(s_hero_picture ? pal : k_grey);
+                                        HERO_ROWS, s_hero, pal, &roles);
+  if (s_hero_picture) {
+    set_palette(pal, &roles);
+  } else {
+    set_palette(k_grey, &k_grey_roles);
+  }
   DPRINTF("menu: hero %s (%08lX)%s\n", s_shown.title, (unsigned long)s_shown.id,
           s_hero_picture ? "" : ", no picture");
 }
@@ -217,7 +226,7 @@ void console_menu_init(void) {
     s_counts[i] = console_index_count(console_rail_letter(i));
     if (first < 0 && s_counts[i] > 0) first = i;
   }
-  set_palette(k_grey);
+  set_palette(k_grey, &k_grey_roles);
   /* Start at A when it is there, else at the first letter that is. */
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   show_game(s_focus);
@@ -500,10 +509,15 @@ static void draw_position(void) {
 static void show_shot(int k) {
   uint32_t id = strcmp(s_shot_kind[k], "MNU") == 0 ? s_shown.menu_id : s_shown.id;
   uint16_t pal[16];
+  console_roles_t roles;
   s_shot = k;
   s_shot_loaded = console_picture_load(id, s_shot_kind[k], 0, CONSOLE_PIC_H,
-                                       s_mem.picture, pal);
-  set_palette(s_shot_loaded ? pal : k_grey);
+                                       s_mem.picture, pal, &roles);
+  if (s_shot_loaded) {
+    set_palette(pal, &roles);
+  } else {
+    set_palette(k_grey, &k_grey_roles);
+  }
 }
 
 static void enter_preview(uint32_t now) {
