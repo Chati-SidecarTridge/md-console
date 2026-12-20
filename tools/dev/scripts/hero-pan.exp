@@ -1,0 +1,10 @@
+# The hero scrolls through its whole title screen while the focus rests (run
+# --realtime --md-option wifi=off with a card whose first game has its title
+# picture, such as one a start against the published host leaves): from the top down to where
+# the picture's last row meets the title's band, a pause, back up to the top.
+expect hello ST hello #1: machine
+sleep 1
+shot top
+expect bottom menu: hero at row 96
+shot bottom
+expect back menu: hero at row 0

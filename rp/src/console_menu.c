@@ -39,7 +39,6 @@
 #define W FB_CHUNKED_W
 
 /* The hero: the title screen's rows 30..149 on screen rows 0..119. */
-#define HERO_FIRST_ROW 30
 #define HERO_ROWS 120
 #define HERO_TEXT_Y 104 /* the title's band ends here, the facts below it */
 #define HERO_FACTS_Y 108
@@ -53,6 +52,12 @@
 #define ROW_SLIDE 52 /* a new letter's row slides in from this far */
 #define TITLE_2X_CHARS 19 /* 2x fits 19 characters across the screen */
 #define HERO_DWELL_MS 120 /* the hero follows a focus that stays this long */
+/* The hero scrolls through its whole picture, a row at a time, while the
+ * focus rests: down to where the picture's last row meets the title's band,
+ * a pause, back up, a pause, and so on. */
+#define HERO_PAN_MAX (CONSOLE_PIC_H - HERO_TEXT_Y) /* 96 */
+#define HERO_PAN_MS 60u
+#define HERO_PAN_PAUSE_MS 2000u
 /* A picture change fades the palette out and in (1), or cuts (0). */
 #ifndef CONSOLE_MENU_FADE
 #define CONSOLE_MENU_FADE 1
@@ -128,6 +133,9 @@ static int s_count;                   /* its games (0 when its index is not here
 static int s_focus;
 static int s_scroll, s_slide;
 static uint32_t s_focus_at; /* when the focus last changed */
+static int s_hero_top;       /* the picture's row at the hero's top */
+static int s_hero_dir;       /* 1 down, -1 up, 0 stopped */
+static uint32_t s_hero_next; /* when it moves next */
 static uint32_t s_fires;
 
 static console_game_t s_shown; /* the game in the hero */
@@ -319,8 +327,11 @@ static void show_game(int k) {
   uint16_t pal[16];
   console_roles_t roles;
   s_hero_picture = (s_shown.flags & CONSOLE_HAS_TITLE) &&
-                   console_picture_load(s_shown.id, "PIC", HERO_FIRST_ROW,
-                                        HERO_ROWS, s_hero, pal, &roles);
+                   console_picture_load(s_shown.id, "PIC", 0, HERO_ROWS, s_hero, pal,
+                                        &roles);
+  s_hero_top = 0;
+  s_hero_dir = 1;
+  s_hero_next = now_ms() + HERO_PAN_PAUSE_MS;
   if (s_hero_picture) {
     set_palette(pal, &roles);
   } else {
@@ -686,6 +697,40 @@ static void draw_row(void) {
       console_draw_tile_waiting(x, y, s_ground, s_quiet);
     }
     if (focused) console_draw_frame(x, y, CONSOLE_TILE_W, CONSOLE_TILE_H, 15);
+  }
+}
+
+/* One row of the hero's scroll when it is due: the rows moved by one and
+ * the new row read from the picture's file (160 bytes). Rows past the
+ * picture's end fall under the title's band and are never read. */
+static void pan_hero(uint32_t now) {
+  if (!s_has_shown || !s_hero_picture || s_hero_dir == 0 || (int32_t)(now - s_hero_next) < 0) {
+    return;
+  }
+  const size_t row = CONSOLE_PIC_ROW_BYTES;
+  uint16_t pal[16];
+  console_roles_t roles;
+  int top = s_hero_top + s_hero_dir;
+  if (s_hero_dir > 0) {
+    memmove(s_hero, s_hero + row, (HERO_ROWS - 1) * row);
+    int r = top + HERO_ROWS - 1;
+    if (r < CONSOLE_PIC_H &&
+        !console_picture_load(s_shown.id, "PIC", (unsigned)r, 1,
+                              s_hero + (HERO_ROWS - 1) * row, pal, &roles)) {
+      s_hero_dir = 0;
+    }
+  } else {
+    memmove(s_hero + row, s_hero, (HERO_ROWS - 1) * row);
+    if (!console_picture_load(s_shown.id, "PIC", (unsigned)top, 1, s_hero, pal, &roles)) {
+      s_hero_dir = 0;
+    }
+  }
+  s_hero_top = top;
+  s_hero_next = now + HERO_PAN_MS;
+  if (top == HERO_PAN_MAX || top == 0) {
+    DPRINTF("menu: hero at row %d\n", top);
+    s_hero_dir = -s_hero_dir;
+    s_hero_next = now + HERO_PAN_PAUSE_MS;
   }
 }
 
@@ -1507,6 +1552,7 @@ void console_menu_frame(void) {
       !console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
     change_picture(SWAP_HERO, 0);
   }
+  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero(now);
   draw();
   publish();
 }
