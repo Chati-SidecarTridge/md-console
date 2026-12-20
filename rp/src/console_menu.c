@@ -14,8 +14,10 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "aconfig.h"
 #include "cart_shared.h"
 #include "console_content.h"
 #include "console_draw.h"
@@ -199,31 +201,11 @@ static int game_pos(int k) { return s_li == READY_ROW ? s_row_pos[k] : k; }
 static int letter_index(char c) { return c == '0' ? 0 : c - 'A' + 1; }
 
 /* The letter in view: its ids and flags in one pass, its focus as left. */
-/* The rows above and below, one step ahead: the tile page around each
- * neighbouring letter's focus, worked out when a letter is entered. */
-static console_want_t s_ahead[2];
-static int s_nahead;
-
-static void ahead_of(int li) {
-  if (li < 0 || li >= CONSOLE_LETTERS || s_counts[li] <= 0) return;
-  char c = console_rail_letter(li);
-  int k = s_focus_of[li] < s_counts[li] ? s_focus_of[li] : 0;
-  console_game_t rec;
-  if (!console_index_record(c, (unsigned)k, &rec) || rec.crc[CONSOLE_CRC_TIL] == 0) return;
-  int page = k / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
-  int entries = s_counts[li] - first < (int)CONSOLE_TILES_A_PAGE ? s_counts[li] - first
-                                                                   : (int)CONSOLE_TILES_A_PAGE;
-  console_want_t *w = &s_ahead[s_nahead++];
-  snprintf(w->path, sizeof w->path, "TILE/%c/%02d.TIL", c, page);
-  w->size = CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries;
-  w->crc = rec.crc[CONSOLE_CRC_TIL];
-}
-
-static void refresh_ahead(void) {
-  s_nahead = 0;
-  ahead_of(s_li + 1); /* down is the way browsing usually goes */
-  ahead_of(s_li - 1);
-}
+/* Games and letters ahead to load (the app's PREFETCH setting, at most
+ * PREFETCH_MAX). */
+#define PREFETCH_MAX 6
+static int s_prefetch = 3;
+static void plan_ahead(void);
 
 /* The ready row's games, found in their letters; one no longer there (its
  * letter's index changed) leaves the list. */
@@ -292,7 +274,6 @@ static void enter_letter(int li) {
   }
   s_scroll = console_row_scroll(s_focus);
   s_focus_at = now_ms();
-  refresh_ahead();
   DPRINTF("menu: letter %c, %d games\n", letter(), s_count);
 }
 
@@ -347,6 +328,7 @@ static void show_game(int k) {
   }
   console_sync_seen(s_shown.id, false);
   if (!s_hero_picture) s_hero_want_at = now_ms();
+  if (k == s_focus) plan_ahead();
   DPRINTF("menu: hero %s (%08lX)%s\n", s_shown.title, (unsigned long)s_shown.id,
           s_hero_picture ? "" : ", no picture");
 }
@@ -384,6 +366,10 @@ static bool s_no_card;
 
 void console_menu_init(bool card) {
   s_no_card = !card;
+  SettingsConfigEntry *pf = settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_PREFETCH);
+  s_prefetch = pf ? atoi(pf->value) : 3;
+  if (s_prefetch < 0) s_prefetch = 0;
+  if (s_prefetch > PREFETCH_MAX) s_prefetch = PREFETCH_MAX;
   console_input_init(&s_input);
   /* The keyboard works in every mode; the stick in port 1, where games
    * expect it. Port 0 stays the mouse: read as a joystick, a mouse there
@@ -1156,12 +1142,184 @@ static void page_path(char *out, char c, int page) {
   snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", c, page);
 }
 
+/* ---- Ahead of the user: the next games of the row and the next letters
+ * down the rail (where each one's focus lands), each with what browsing
+ * shows and what its preview opens; never disks. Planned when the hero
+ * settles, a record read a frame, a file checked on the card once. ---- */
+
+#define AHEAD_ASKS_A_FRAME 2 /* card checks (f_stat) a frame */
+enum { AHEAD_PIC, AHEAD_TIL, AHEAD_PLY, AHEAD_MNU, AHEAD_TXT, AHEAD_SET };
+
+typedef struct {
+  char letter;
+  bool filled;          /* its record read */
+  int16_t pos;
+  uint8_t flags, disks;
+  uint8_t checked, done; /* a bit a file: the card asked, on the card */
+  uint32_t id, menu_id, set_id, set_crc;
+  uint32_t crc[CONSOLE_CRCS];
+} ahead_t;
+
+static ahead_t s_ahead[2 * PREFETCH_MAX]; /* the next games, then the letters' */
+static int s_nahead;
+
+static void plan_ahead(void) {
+  ahead_t old[2 * PREFETCH_MAX];
+  int nold = s_nahead;
+  memcpy(old, s_ahead, sizeof old);
+  char at[2 * PREFETCH_MAX];
+  int16_t pos[2 * PREFETCH_MAX];
+  int n = 0, games = 0;
+  for (int k = s_focus + 1; k < s_count && k <= s_focus + s_prefetch; k++) {
+    at[n] = game_letter(k);
+    pos[n++] = (int16_t)game_pos(k);
+    games++;
+  }
+  int lis[PREFETCH_MAX];
+  int nl = console_ahead_letters(s_li, s_counts, CONSOLE_LETTERS, s_prefetch, lis);
+  char names[2 * PREFETCH_MAX + 1]; /* "B C D" */
+  for (int i = 0; i < nl; i++) {
+    int li = lis[i];
+    at[n] = console_rail_letter(li);
+    pos[n++] = (int16_t)(s_focus_of[li] < s_counts[li] ? s_focus_of[li] : 0);
+    names[2 * i] = console_rail_letter(li);
+    names[2 * i + 1] = ' ';
+  }
+  names[nl ? 2 * nl - 1 : 0] = '\0';
+  for (int i = 0; i < n; i++) {
+    ahead_t *a = &s_ahead[i];
+    int j = 0;
+    while (j < nold && !(old[j].letter == at[i] && old[j].pos == pos[i])) j++;
+    if (j < nold) {
+      *a = old[j]; /* what is known about it stays known */
+    } else {
+      memset(a, 0, sizeof *a);
+      a->letter = at[i];
+      a->pos = pos[i];
+    }
+  }
+  bool same = n == nold;
+  for (int i = 0; same && i < n; i++) same = old[i].letter == at[i] && old[i].pos == pos[i];
+  s_nahead = n;
+  if (!same) DPRINTF("menu: ahead %d games, letters %s\n", games, nl ? names : "none");
+}
+
+/* One record a frame, so the card is read a little at a time. */
+static void fill_ahead(void) {
+  for (int i = 0; i < s_nahead; i++) {
+    ahead_t *a = &s_ahead[i];
+    if (a->filled) continue;
+    console_game_t rec;
+    a->filled = true;
+    if (!console_index_record(a->letter, (unsigned)a->pos, &rec)) {
+      a->done = 0xFF; /* nothing to fetch for it */
+      return;
+    }
+    a->flags = rec.flags;
+    a->disks = rec.disks ? rec.disks : 1;
+    a->id = rec.id;
+    a->menu_id = rec.menu_id;
+    a->set_id = rec.set_id;
+    a->set_crc = rec.set_crc;
+    memcpy(a->crc, rec.crc, sizeof a->crc);
+    return;
+  }
+}
+
+/* File f of a game ahead, as a want; false when the game has no such file. */
+static bool ahead_file(const ahead_t *a, int f, console_want_t *w) {
+  uint32_t crc = 0, size = PIC_FILE_BYTES;
+  switch (f) {
+    case AHEAD_PIC:
+      if (a->flags & CONSOLE_HAS_TITLE) crc = a->crc[CONSOLE_CRC_PIC];
+      game_path(w->path, "GAME", a->id, "PIC");
+      break;
+    case AHEAD_TIL: {
+      int count = s_counts[letter_index(a->letter)];
+      int page = a->pos / (int)CONSOLE_TILES_A_PAGE, first = page * (int)CONSOLE_TILES_A_PAGE;
+      int entries = count - first < (int)CONSOLE_TILES_A_PAGE ? count - first
+                                                                : (int)CONSOLE_TILES_A_PAGE;
+      if (entries <= 0) return false;
+      crc = a->crc[CONSOLE_CRC_TIL];
+      size = CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries;
+      page_path(w->path, a->letter, page);
+      break;
+    }
+    case AHEAD_PLY:
+      if (a->flags & CONSOLE_HAS_PLAY) crc = a->crc[CONSOLE_CRC_PLY];
+      game_path(w->path, "GAME", a->id, "PLY");
+      break;
+    case AHEAD_MNU:
+      if (a->flags & CONSOLE_HAS_MENU) crc = a->crc[CONSOLE_CRC_MNU];
+      game_path(w->path, "MENU", a->menu_id, "MNU");
+      break;
+    case AHEAD_TXT:
+      if (a->flags & (CONSOLE_HAS_TEXT | CONSOLE_HAS_STEPS)) crc = a->crc[CONSOLE_CRC_TXT];
+      size = 358u;
+      game_path(w->path, "GAME", a->id, "TXT");
+      break;
+    default: /* AHEAD_SET: the disk set's list, never its disks */
+      crc = a->set_crc;
+      size = 16u + 32u * a->disks;
+      game_path(w->path, "DISK", a->set_id, "SET");
+      break;
+  }
+  w->size = size;
+  w->crc = crc;
+  return crc != 0;
+}
+
+/* The files ahead the card lacks, after what the screen wants: first what
+ * browsing shows (title pictures and tile pages), games before letters,
+ * then what their previews open. */
+static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
+  static const int8_t k_pass[2][4] = {{AHEAD_PIC, AHEAD_TIL, -1, -1},
+                                      {AHEAD_PLY, AHEAD_MNU, AHEAD_TXT, AHEAD_SET}};
+  if (console_sync_low_space()) return;
+  int asks = AHEAD_ASKS_A_FRAME;
+  for (int p = 0; p < 2; p++) {
+    for (int i = 0; i < s_nahead; i++) {
+      ahead_t *a = &s_ahead[i];
+      if (!a->filled) continue;
+      for (int j = 0; j < 4 && k_pass[p][j] >= 0; j++) {
+        if (*n >= CONSOLE_WANTS_MAX) return;
+        int f = k_pass[p][j];
+        uint8_t bit = (uint8_t)(1u << f);
+        console_want_t x;
+        if (a->done & bit) continue;
+        if (!ahead_file(a, f, &x)) {
+          a->done |= bit;
+          continue;
+        }
+        if (!(a->checked & bit)) {
+          if (asks == 0) continue;
+          asks--;
+          a->checked |= bit;
+          if (console_sync_have(&x, true)) {
+            a->done |= bit;
+            continue;
+          }
+        } else if (console_sync_have(&x, false)) {
+          a->done |= bit; /* it arrived */
+          continue;
+        }
+        if (console_sync_failed(x.path, now)) continue;
+        want(w, n, x.path, x.size, x.crc);
+      }
+    }
+  }
+}
+
 /* What the screen lacks, most wanted first: the hero's picture, then the
  * visible tiles from the focus outward. */
-static int wants(console_want_t *w) {
+static int wants(console_want_t *w, uint32_t now) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
-  if (s_mode != MODE_BROWSE) return preview_wants(w, n);
+  if (s_mode != MODE_BROWSE) {
+    n = preview_wants(w, n);
+    ahead_wants(w, &n, now);
+    return n;
+  }
   if (s_has_shown && !s_hero_picture &&
       (s_shown.flags & CONSOLE_HAS_TITLE)) {
     game_path(path, "GAME", s_shown.id, "PIC");
@@ -1180,10 +1338,8 @@ static int wants(console_want_t *w) {
       want(w, &n, path, CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries, t->crc);
     }
   }
-  /* Then one step ahead, unless the card is short of space. */
-  for (int i = 0; i < s_nahead && !console_sync_low_space(); i++) {
-    want(w, &n, s_ahead[i].path, s_ahead[i].size, s_ahead[i].crc);
-  }
+  /* Then ahead of the user, unless the card is short of space. */
+  ahead_wants(w, &n, now);
   console_want_t tune; /* last: the next tune while one plays */
   if (!console_sync_low_space() && console_sound_wanted(&tune)) {
     want(w, &n, tune.path, tune.size, tune.crc);
@@ -1212,9 +1368,9 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
           break;
         }
       }
-    } else if (li == s_li - 1 || li == s_li + 1) {
-      refresh_ahead(); /* a neighbour's list: its row can be looked ahead now */
     }
+    s_nahead = 0; /* the records ahead read again from the lists as they are */
+    plan_ahead();
     /* The hero's record from the new list (its flags, its files' checksums);
      * the preview keeps the one it opened with. */
     if (s_has_shown && s_mode == MODE_BROWSE && s_focus < s_count &&
@@ -1267,7 +1423,8 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
 static void fetch_lists(uint32_t now) {
   console_want_t w[CONSOLE_WANTS_MAX];
   console_sync_focus(s_li == READY_ROW ? 0 : s_li);
-  console_sync_wants(w, wants(w));
+  fill_ahead();
+  console_sync_wants(w, wants(w, now));
   console_arrival_t a;
   if (console_sync_poll(now, &a)) arrived(&a, now);
 #if defined(_DEBUG) && (_DEBUG != 0)

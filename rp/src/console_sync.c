@@ -166,6 +166,14 @@ static bool on_card(const console_want_t *w) {
   return true;
 }
 
+bool console_sync_have(const console_want_t *w, bool ask_card) {
+  if (ask_card) return on_card(w);
+  for (int i = 0; i < PRESENT_MAX; i++) {
+    if (strcmp(s_present[i], w->path) == 0) return true;
+  }
+  return false;
+}
+
 static bool failed_lately(const console_want_t *w, uint32_t now) {
   for (int i = 0; i < FAILED_MAX; i++) {
     if (strcmp(s_failed[i].path, w->path) == 0 && (int32_t)(now - s_failed[i].until) < 0) {

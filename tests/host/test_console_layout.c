@@ -1,7 +1,7 @@
 // units: rp/src/console_layout.c
 /* Where things go on the browsing screen: the row's scroll and the tiles it
  * shows at its start, middle and end, the easing of a scroll, the position
- * bar's marker, the rail. */
+ * bar's marker, the rail, the fade, the letters ahead. */
 #include "console_layout.h"
 #include "test.h"
 
@@ -84,11 +84,35 @@ static void fade(void) {
   for (int k = 0; k < 16; k++) CHECK_EQ(pal[k], target[k]);
 }
 
+/* The letters ahead: on E (index 5) with 3, F, G and H; empty letters
+ * skipped; none after Z; the ready row (-1) starts at the first letter. */
+static void ahead(void) {
+  int counts[27], out[6];
+  for (int i = 0; i < 27; i++) counts[i] = 10;
+  CHECK_EQ(console_ahead_letters(5, counts, 27, 3, out), 3);
+  CHECK_EQ(out[0], 6);
+  CHECK_EQ(out[1], 7);
+  CHECK_EQ(out[2], 8);
+  counts[7] = 0;  /* G holds no game */
+  counts[8] = -1; /* H's index is not on the card */
+  CHECK_EQ(console_ahead_letters(5, counts, 27, 3, out), 3);
+  CHECK_EQ(out[1], 9);
+  CHECK_EQ(out[2], 10);
+  CHECK_EQ(console_ahead_letters(25, counts, 27, 3, out), 1); /* Y: only Z */
+  CHECK_EQ(out[0], 26);
+  CHECK_EQ(console_ahead_letters(26, counts, 27, 3, out), 0); /* Z */
+  CHECK_EQ(console_ahead_letters(-1, counts, 27, 2, out), 2);
+  CHECK_EQ(out[0], 0);
+  CHECK_EQ(out[1], 1);
+  CHECK_EQ(console_ahead_letters(5, counts, 27, 0, out), 0); /* off */
+}
+
 int main(void) {
   row();
   ease();
   bar();
   rail();
   fade();
+  ahead();
   TEST_END();
 }

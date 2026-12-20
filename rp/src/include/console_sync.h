@@ -48,6 +48,10 @@ bool console_sync_card_full(void);
 /* True when the file at `path` failed lately and waits for its retry. */
 bool console_sync_failed(const char *path, uint32_t now_ms);
 
+/* True when the wanted file is known to be on the card; with `ask_card`,
+ * the card is asked when it is not known yet (one f_stat). */
+bool console_sync_have(const console_want_t *w, bool ask_card);
+
 /* The letter in view (0..26): its index comes first, then the nearest. */
 void console_sync_focus(int letter);
 

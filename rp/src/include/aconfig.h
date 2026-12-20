@@ -24,6 +24,8 @@
 #define ACONFIG_PARAM_HOST "HOST"
 /* md-console: the megabytes the cache keeps free on the card */
 #define ACONFIG_PARAM_CACHE_FREE "CACHEFREE"
+/* How many letters and games ahead of the user to load (0: none). */
+#define ACONFIG_PARAM_PREFETCH "PREFETCH"
 /* The Drives Emulator's floppy settings (its aconfig.h's names), which
  * floppy.c reads. A launch sets them in RAM, never saved: the drive A slots
  * hold the disk set's paths in order. */
