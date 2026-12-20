@@ -56,8 +56,9 @@
  * focus rests: down to where the picture's last row meets the title's band,
  * a pause, back up, a pause, and so on. */
 #define HERO_PAN_MAX (CONSOLE_PIC_H - HERO_TEXT_Y) /* 96 */
-#define HERO_PAN_MS 60u
-#define HERO_PAN_PAUSE_MS 2000u
+#define HERO_PAN_FRAMES 2        /* a row every second frame, steady */
+#define HERO_PAN_PAUSE_FRAMES 100 /* two seconds at each end */
+#define HERO_STRIP_ROWS 16       /* rows read ahead of the scroll, one open */
 /* A picture change fades the palette out and in (1), or cuts (0). */
 #ifndef CONSOLE_MENU_FADE
 #define CONSOLE_MENU_FADE 1
@@ -133,9 +134,11 @@ static int s_count;                   /* its games (0 when its index is not here
 static int s_focus;
 static int s_scroll, s_slide;
 static uint32_t s_focus_at; /* when the focus last changed */
-static int s_hero_top;       /* the picture's row at the hero's top */
-static int s_hero_dir;       /* 1 down, -1 up, 0 stopped */
-static uint32_t s_hero_next; /* when it moves next */
+static int s_hero_top;        /* the picture's row at the hero's top */
+static int s_hero_dir;        /* 1 down, -1 up, 0 stopped */
+static int s_hero_wait;       /* frames before it moves next */
+static int s_strip_first = -1; /* the picture's rows the strip holds */
+static int s_strip_rows;
 static uint32_t s_fires;
 
 static console_game_t s_shown; /* the game in the hero */
@@ -147,11 +150,15 @@ static union {
   struct {
     uint8_t hero[HERO_ROWS * CONSOLE_PIC_ROW_BYTES];
     tile_slot_t tiles[TILE_CACHE];
+    uint8_t strip[HERO_STRIP_ROWS * CONSOLE_PIC_ROW_BYTES]; /* the scroll's next rows */
   } browse;
   uint8_t picture[CONSOLE_PIC_H * CONSOLE_PIC_ROW_BYTES];
 } s_mem;
 #define s_hero s_mem.browse.hero
 #define s_tiles s_mem.browse.tiles
+#define s_strip s_mem.browse.strip
+_Static_assert(sizeof s_mem.browse <= sizeof s_mem.picture,
+               "the scroll's strip must fit beside the hero and the tiles");
 static bool s_hero_picture;
 static uint16_t s_palette[16]; /* the picture's: what a fade arrives at */
 static uint16_t s_pal_now[16]; /* the frame being drawn's */
@@ -331,7 +338,9 @@ static void show_game(int k) {
                                         &roles);
   s_hero_top = 0;
   s_hero_dir = 1;
-  s_hero_next = now_ms() + HERO_PAN_PAUSE_MS;
+  s_hero_wait = HERO_PAN_PAUSE_FRAMES;
+  s_strip_first = -1;
+  s_strip_rows = 0;
   if (s_hero_picture) {
     set_palette(pal, &roles);
   } else {
@@ -700,37 +709,60 @@ static void draw_row(void) {
   }
 }
 
-/* One row of the hero's scroll when it is due: the rows moved by one and
- * the new row read from the picture's file (160 bytes). Rows past the
- * picture's end fall under the title's band and are never read. */
-static void pan_hero(uint32_t now) {
-  if (!s_has_shown || !s_hero_picture || s_hero_dir == 0 || (int32_t)(now - s_hero_next) < 0) {
+/* The hero's scroll, counted in frames so every step is as far apart as
+ * the last. A step moves the hero's rows by one and takes the new row from
+ * the strip, which is filled 16 rows at a time on a frame without a step
+ * (one file open, never on the step's own frame). Rows past the picture's
+ * end fall under the title's band and are never read. */
+static int pan_needed_row(void) {
+  return s_hero_dir > 0 ? s_hero_top + HERO_ROWS : s_hero_top - 1;
+}
+
+static bool strip_has(int r) {
+  return r >= s_strip_first && r < s_strip_first + s_strip_rows;
+}
+
+static void pan_hero(void) {
+  if (!s_has_shown || !s_hero_picture || s_hero_dir == 0) return;
+  int need = pan_needed_row();
+  bool beyond = need >= CONSOLE_PIC_H; /* under the band: nothing to read */
+  if (s_hero_wait > 0) {
+    s_hero_wait--;
+  } else if (beyond || strip_has(need)) {
+    const size_t row = CONSOLE_PIC_ROW_BYTES;
+    if (s_hero_dir > 0) {
+      memmove(s_hero, s_hero + row, (HERO_ROWS - 1) * row);
+      if (!beyond) {
+        memcpy(s_hero + (HERO_ROWS - 1) * row, s_strip + (need - s_strip_first) * row, row);
+      }
+    } else {
+      memmove(s_hero + row, s_hero, (HERO_ROWS - 1) * row);
+      memcpy(s_hero, s_strip + (need - s_strip_first) * row, row);
+    }
+    s_hero_top += s_hero_dir;
+    s_hero_wait = HERO_PAN_FRAMES - 1;
+    if (s_hero_top == HERO_PAN_MAX || s_hero_top == 0) {
+      DPRINTF("menu: hero at row %d\n", s_hero_top);
+      s_hero_dir = -s_hero_dir;
+      s_hero_wait = HERO_PAN_PAUSE_FRAMES;
+    }
     return;
   }
-  const size_t row = CONSOLE_PIC_ROW_BYTES;
+  /* Not a step's frame: fill the strip when the next row is not in it. */
+  need = pan_needed_row();
+  if (need < 0 || need >= CONSOLE_PIC_H || strip_has(need)) return;
+  int first = s_hero_dir > 0 ? need : need - HERO_STRIP_ROWS + 1;
+  if (first < 0) first = 0;
+  int rows = HERO_STRIP_ROWS;
+  if (first + rows > CONSOLE_PIC_H) rows = CONSOLE_PIC_H - first;
   uint16_t pal[16];
   console_roles_t roles;
-  int top = s_hero_top + s_hero_dir;
-  if (s_hero_dir > 0) {
-    memmove(s_hero, s_hero + row, (HERO_ROWS - 1) * row);
-    int r = top + HERO_ROWS - 1;
-    if (r < CONSOLE_PIC_H &&
-        !console_picture_load(s_shown.id, "PIC", (unsigned)r, 1,
-                              s_hero + (HERO_ROWS - 1) * row, pal, &roles)) {
-      s_hero_dir = 0;
-    }
+  if (console_picture_load(s_shown.id, "PIC", (unsigned)first, (unsigned)rows, s_strip, pal,
+                           &roles)) {
+    s_strip_first = first;
+    s_strip_rows = rows;
   } else {
-    memmove(s_hero + row, s_hero, (HERO_ROWS - 1) * row);
-    if (!console_picture_load(s_shown.id, "PIC", (unsigned)top, 1, s_hero, pal, &roles)) {
-      s_hero_dir = 0;
-    }
-  }
-  s_hero_top = top;
-  s_hero_next = now + HERO_PAN_MS;
-  if (top == HERO_PAN_MAX || top == 0) {
-    DPRINTF("menu: hero at row %d\n", top);
-    s_hero_dir = -s_hero_dir;
-    s_hero_next = now + HERO_PAN_PAUSE_MS;
+    s_hero_dir = 0; /* the picture is gone from the card */
   }
 }
 
@@ -1239,30 +1271,42 @@ typedef struct {
   uint32_t crc[CONSOLE_CRCS];
 } ahead_t;
 
-static ahead_t s_ahead[2 * PREFETCH_MAX]; /* the next games, then the letters' */
+#define AHEAD_MAX (2 * PREFETCH_MAX + 1)
+/* The focused game first (its own preview's files), then the next games
+ * and the next letters' focus, taking turns by distance. */
+static ahead_t s_ahead[AHEAD_MAX];
 static int s_nahead;
+static bool s_ahead_focus; /* entry 0 is the focused game */
 
 static void plan_ahead(void) {
-  ahead_t old[2 * PREFETCH_MAX];
+  ahead_t old[AHEAD_MAX];
   int nold = s_nahead;
   memcpy(old, s_ahead, sizeof old);
-  char at[2 * PREFETCH_MAX];
-  int16_t pos[2 * PREFETCH_MAX];
+  char at[AHEAD_MAX];
+  int16_t pos[AHEAD_MAX];
   int n = 0, games = 0;
-  for (int k = s_focus + 1; k < s_count && k <= s_focus + s_prefetch; k++) {
-    at[n] = game_letter(k);
-    pos[n++] = (int16_t)game_pos(k);
-    games++;
+  bool focus = s_focus < s_count;
+  if (focus) {
+    at[n] = game_letter(s_focus);
+    pos[n++] = (int16_t)game_pos(s_focus);
   }
   int lis[PREFETCH_MAX];
   int nl = console_ahead_letters(s_li, s_counts, CONSOLE_LETTERS, s_prefetch, lis);
   char names[2 * PREFETCH_MAX + 1]; /* "B C D" */
-  for (int i = 0; i < nl; i++) {
-    int li = lis[i];
-    at[n] = console_rail_letter(li);
-    pos[n++] = (int16_t)(s_focus_of[li] < s_counts[li] ? s_focus_of[li] : 0);
-    names[2 * i] = console_rail_letter(li);
-    names[2 * i + 1] = ' ';
+  for (int d = 0; d < s_prefetch; d++) {
+    int k = s_focus + 1 + d;
+    if (k < s_count) {
+      at[n] = game_letter(k);
+      pos[n++] = (int16_t)game_pos(k);
+      games++;
+    }
+    if (d < nl) {
+      int li = lis[d];
+      at[n] = console_rail_letter(li);
+      pos[n++] = (int16_t)(s_focus_of[li] < s_counts[li] ? s_focus_of[li] : 0);
+      names[2 * d] = console_rail_letter(li);
+      names[2 * d + 1] = ' ';
+    }
   }
   names[nl ? 2 * nl - 1 : 0] = '\0';
   for (int i = 0; i < n; i++) {
@@ -1277,10 +1321,21 @@ static void plan_ahead(void) {
       a->pos = pos[i];
     }
   }
-  bool same = n == nold;
+  bool same = n == nold && focus == s_ahead_focus;
   for (int i = 0; same && i < n; i++) same = old[i].letter == at[i] && old[i].pos == pos[i];
   s_nahead = n;
+  s_ahead_focus = focus;
   if (!same) DPRINTF("menu: ahead %d games, letters %s\n", games, nl ? names : "none");
+}
+
+/* A letter's list changed: what was read or checked for its games is read
+ * again; the rest of the plan stays known. */
+static void forget_ahead(char c) {
+  for (int i = 0; i < s_nahead; i++) {
+    if (s_ahead[i].letter != c) continue;
+    s_ahead[i].filled = false;
+    s_ahead[i].checked = s_ahead[i].done = 0;
+  }
 }
 
 /* One record a frame, so the card is read a little at a time. */
@@ -1348,18 +1403,23 @@ static bool ahead_file(const ahead_t *a, int f, console_want_t *w) {
   return crc != 0;
 }
 
-/* The files ahead the card lacks, after what the screen wants: first what
- * browsing shows (title pictures and tile pages), games before letters,
- * then what their previews open. */
+/* The files ahead the card lacks, after what the screen wants, the likeliest
+ * first: the focused game's own preview (Fire on it is the next step most
+ * often; its text and disk set are small), then what browsing shows of the
+ * games and letters ahead (title pictures, tile pages) by distance, then
+ * their previews' files. */
 static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
-  static const int8_t k_pass[2][4] = {{AHEAD_PIC, AHEAD_TIL, -1, -1},
+  static const int8_t k_pass[3][4] = {{AHEAD_TXT, AHEAD_SET, AHEAD_MNU, AHEAD_PLY},
+                                      {AHEAD_PIC, AHEAD_TIL, -1, -1},
                                       {AHEAD_PLY, AHEAD_MNU, AHEAD_TXT, AHEAD_SET}};
   if (console_sync_low_space()) return;
   int asks = AHEAD_ASKS_A_FRAME;
-  for (int p = 0; p < 2; p++) {
+  for (int p = 0; p < 3; p++) {
     for (int i = 0; i < s_nahead; i++) {
       ahead_t *a = &s_ahead[i];
       if (!a->filled) continue;
+      bool is_focus = s_ahead_focus && i == 0;
+      if (is_focus != (p == 0)) continue; /* the focus only in the first pass */
       for (int j = 0; j < 4 && k_pass[p][j] >= 0; j++) {
         if (*n >= CONSOLE_WANTS_MAX) return;
         int f = k_pass[p][j];
@@ -1391,11 +1451,14 @@ static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
 
 /* What the screen lacks, most wanted first: the hero's picture, then the
  * visible tiles from the focus outward. */
+static int s_nscreen; /* how many of the wants the screen shows */
+
 static int wants(console_want_t *w, uint32_t now) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
   if (s_mode != MODE_BROWSE) {
     n = preview_wants(w, n);
+    s_nscreen = n;
     ahead_wants(w, &n, now);
     return n;
   }
@@ -1417,6 +1480,7 @@ static int wants(console_want_t *w, uint32_t now) {
       want(w, &n, path, CONSOLE_TILE_PAGE_HEADER + CONSOLE_TILE_ENTRY * (uint32_t)entries, t->crc);
     }
   }
+  s_nscreen = n;
   /* Then ahead of the user, unless the card is short of space. */
   ahead_wants(w, &n, now);
   console_want_t tune; /* last: the next tune while one plays */
@@ -1448,7 +1512,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
         }
       }
     }
-    s_nahead = 0; /* the records ahead read again from the lists as they are */
+    forget_ahead(c); /* its games' records read again from the new list */
     plan_ahead();
     /* The hero's record from the new list (its flags, its files' checksums);
      * the preview keeps the one it opened with. */
@@ -1503,7 +1567,19 @@ static void fetch_lists(uint32_t now) {
   console_want_t w[CONSOLE_WANTS_MAX];
   console_sync_focus(s_li == READY_ROW ? 0 : s_li);
   fill_ahead();
-  console_sync_wants(w, wants(w, now));
+  int n = wants(w, now);
+  console_sync_wants(w, n);
+  /* One download at a time: a file fetched ahead (or a tune) gives way to
+   * one the screen shows and lacks, and is wanted again after it. */
+  const char *busy = console_sync_fetching();
+  if (busy[0] && s_nscreen > 0) {
+    bool for_screen = false, lacking = false;
+    for (int i = 0; i < s_nscreen; i++) {
+      if (strcmp(w[i].path, busy) == 0) for_screen = true;
+      if (!console_sync_have(&w[i], false) && !console_sync_failed(w[i].path, now)) lacking = true;
+    }
+    if (!for_screen && lacking) console_sync_drop(busy);
+  }
   console_arrival_t a;
   if (console_sync_poll(now, &a)) arrived(&a, now);
 #if defined(_DEBUG) && (_DEBUG != 0)
@@ -1552,7 +1628,7 @@ void console_menu_frame(void) {
       !console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
     change_picture(SWAP_HERO, 0);
   }
-  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero(now);
+  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero();
   draw();
   publish();
 }
