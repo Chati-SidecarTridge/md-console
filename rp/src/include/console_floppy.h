@@ -15,11 +15,12 @@
  * runs them. Does not return. */
 void console_floppy_run(void);
 
-/* SELECT during a game (select.c's callbacks, or EmuMD's stand-in): a tap
- * puts the set's next disk in drive A (wrapping); a hold of 3 s writes what
- * the game wrote and restarts the RP into the menu (the ST, running the
- * game, needs its reset button then). True while a launch runs. */
-void console_floppy_select(bool hold);
+/* SELECT during a game (select.c's callback, or EmuMD's stand-in): the
+ * set's next disk in drive A (wrapping). The way back to md-console is the
+ * ST's reset: the launch image asks the RP at each boot after the first and
+ * the RP restarts into the menu (console_launch.h). True while a launch
+ * runs. */
+void console_floppy_select(void);
 bool console_floppy_active(void);
 
 #endif /* CONSOLE_FLOPPY_H */

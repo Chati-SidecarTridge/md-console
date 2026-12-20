@@ -44,7 +44,7 @@ The expectations file has one step per line ('#' starts a comment):
                           relative paths it saves to land in the run folder
   reset warm|cold         reset the ST: warm keeps the Multi-device powered (the
                           RP keeps its state), cold powers it off and on
-  select tap|hold         press the Multi-device's SELECT, briefly or for 3 s
+  select tap              press the Multi-device's SELECT briefly
                           (EMU_SELECT_FILE; md-console's stand-in acts on it
                           during a launch)
   shot <name>             a screenshot, shots/<name>.png
@@ -208,8 +208,8 @@ def parse_steps(path: Path) -> list[tuple[str, ...]]:
         elif kind == "video":
             steps.append((kind,))
         elif kind == "select":
-            if rest not in ("tap", "hold"):
-                sys.exit(f"error: {path}:{n}: select tap or select hold")
+            if rest != "tap":
+                sys.exit(f"error: {path}:{n}: select tap")
             steps.append((kind, rest))
         elif kind in ("key", "shot", "sleep", "debug", "stage"):
             if kind == "key":
@@ -323,7 +323,7 @@ def main() -> int:
     cmd += ["--control-socket", sock_path]
 
     # A private HOME, or Hatari loads the user's saved configuration; headless.
-    # EMU_SELECT_FILE: a "select" step writes "tap" or "hold" there, and the
+    # EMU_SELECT_FILE: a "select" step writes "tap" there, and the
     # firmware's EmuMD stand-in (emu/template_extra.c) presses SELECT so.
     env = dict(os.environ, HOME=str(run_dir / "home"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                EMU_SELECT_FILE=str(run_dir / "select"))

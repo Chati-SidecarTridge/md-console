@@ -1,7 +1,8 @@
-# SELECT during a launch (run with --realtime on an empty card; the published
-# host): B17 Flying Fortress, four disks, is launched; a tap puts the next
-# disk in drive A, a hold restarts the RP into the menu, and the ST's reset
-# brings the menu back.
+# SELECT during a launch, and the way back (run with --realtime on an empty
+# card; the published host): B17 Flying Fortress, four disks, is launched; a
+# tap of SELECT puts the next disk in drive A; the ST's reset brings
+# md-console back (the launch image asks the RP at that boot, the RP restarts
+# into the menu, the ST cold-resets into it).
 expect hello ST hello #1: machine
 expect lists sync: the list of B updated
 sleep 2
@@ -21,13 +22,13 @@ key space
 expect start menu: START B17
 expect slot4 launch: drive A slot 4: .*/PLAY/[0-9A-F]+/D0[1-4].rw
 expect floppy launch: the floppy is ready
+expect asks launch: the floppy runs; the ST's next boot is the menu
 sleep 3
 select tap
 expect disk2 launch: SELECT, drive A to disk
-select hold
-expect back launch: SELECT held, back to the menu
-expect menu-again Cartridge image in RAM verified
 reset warm
+expect back launch: the ST rebooted, back to the menu
+expect menu-again Cartridge image in RAM verified
 expect hello2 ST hello #1: machine
 expect session2 menu: new ST session
 sleep 2

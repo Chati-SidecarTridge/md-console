@@ -3,15 +3,13 @@
  * Description: What this firmware uses of the template's hardware layer and
  *              EmuMD's stand-ins do not provide: commemul_latest() and
  *              commemul_getOverruns() on EmuMD's ROM3 ring, and SELECT:
- *              select_poll() presses it when the runner writes "tap" or
- *              "hold" to the file EMU_SELECT_FILE names (hatari_run.py's
- *              select step), during a launch.
+ *              select_poll() presses it when the runner writes "tap" to the
+ *              file EMU_SELECT_FILE names (hatari_run.py's select step),
+ *              during a launch.
  */
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 
 #include "console_floppy.h"
@@ -54,15 +52,7 @@ void select_poll(void) {
   static const char *path;
   if (!path && !(path = getenv("EMU_SELECT_FILE"))) path = "";
   if (!*path || access(path, F_OK) != 0) return;
-  char what[8] = {0};
-  FILE *f = fopen(path, "r");
-  if (f) {
-    if (!fgets(what, sizeof what, f)) what[0] = 0;
-    fclose(f);
-  }
   unlink(path);
-  mdfw_log(strncmp(what, "hold", 4) == 0 ? "SELECT held 3 s" : "SELECT tapped");
-  console_floppy_select(strncmp(what, "hold", 4) == 0);
+  mdfw_log("SELECT tapped");
+  console_floppy_select();
 }
-
-void select_setHoldCallback(void (*hold)(void)) { (void)hold; }

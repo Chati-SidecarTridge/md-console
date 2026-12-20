@@ -20,10 +20,6 @@
 #define SELECT_DEBOUNCE_MS 30  // 30 ms stable level before accepting a change
 
 #define SELECT_LONG_RESET 10000  // 10 seconds
-// A press released after this long and before SELECT_LONG_RESET runs the hold
-// callback, when one is set (a launched game: back to md-console); else the
-// short press's.
-#define SELECT_HOLD 3000  // 3 seconds
 
 // Define a callback typdef for the reset function
 typedef void (*reset_callback_t)();
@@ -73,6 +69,5 @@ void select_setResetCallback(reset_callback_t reset);
  * @param resetLong Callback function for a long press reset action.
  */
 void select_setLongResetCallback(reset_callback_t resetLong);
-void select_setHoldCallback(reset_callback_t hold);
 
 #endif  // SELECT_H

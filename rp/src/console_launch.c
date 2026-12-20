@@ -223,10 +223,22 @@ static bool launch_disks(const console_launch_t *launch) {
   return true;
 }
 
+static void set_ask(uint16_t answer) {
+  *((volatile uint16_t *)((uintptr_t)&__rom_in_ram_start__ + CONSOLE_LAUNCH_ASK_OFFSET)) =
+      answer;
+}
+
+void console_launch_ask_menu(void) {
+  set_ask(CONSOLE_LAUNCH_ASK_MENU);
+  DPRINTF("launch: the floppy runs; the ST's next boot is the menu\n");
+}
+
 void console_launch_run(const console_launch_t *launch) {
   /* As emul_start(): the window cleared, then the image; the bus; the
-   * capture ring the floppy's commands arrive through. */
+   * capture ring the floppy's commands arrive through. The image's boot
+   * runs the floppy this once (CONSOLE_LAUNCH_ASK_OFFSET). */
   COPY_FIRMWARE_TO_RAM((uint16_t *)target_launch, target_launch_length);
+  set_ask(CONSOLE_LAUNCH_ASK_FLOPPY);
   if (init_romemul(false) < 0) panic("init_romemul failed");
   if (commemul_init() < 0) panic("commemul_init failed");
 

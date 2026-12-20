@@ -18,6 +18,9 @@ static TransmissionProtocol *chandlerLastRunProtocol;
 #define pendingProtocol (*chandlerPendingProtocol)
 #define lastRunProtocol (*chandlerLastRunProtocol)
 static bool protocolPending = false;
+static void (*sampleHook)(uint16_t sample);
+
+void chandler_setSampleHook(void (*hook)(uint16_t sample)) { sampleHook = hook; }
 
 void chandler_setMemory(void *memory) {
   TransmissionProtocol *p = (TransmissionProtocol *)memory;
@@ -187,6 +190,7 @@ static inline void __not_in_flash_func(handle_protocol_checksum_error)(
 
 static inline void __not_in_flash_func(chandler_consume_rom3_sample)(
     uint16_t sample) {
+  if (sampleHook) sampleHook(sample);
   uint16_t addr_lsb = (uint16_t)(sample ^ CHANDLER_ADDRESS_HIGH_BIT);
 
   tprotocol_parse(addr_lsb, handle_protocol_command,

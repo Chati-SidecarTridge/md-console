@@ -82,10 +82,11 @@ if [ "$boot_size" -gt "$cartridge_max" ]; then
 fi
 echo "Cartridge code: $boot_size / $cartridge_max bytes"
 
-# The launch image (src/launch/) must end before floppy.s's exchange area at
+# The launch image (src/launch/) must end before the boot's question at
+# $81FC (launch.s's LAUNCH_ASK_ADDR), just below floppy.s's exchange area at
 # $8200 (its command token, shared variables and sector buffer).
 launch_bin="$working_folder/dist/LAUNCH.BIN"
-launch_max=33280
+launch_max=33276
 if [ ! -f "$launch_bin" ]; then
     echo "ERROR: $launch_bin not produced by stcmd make"
     exit 4

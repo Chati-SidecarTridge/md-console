@@ -1120,8 +1120,8 @@ static void draw_launch(uint64_t done, uint64_t total, const char *failed) {
   fb_fill_rect(0, top, W, FB_CHUNKED_H - top, s_ground);
   console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
   for (int k = 0; k < n; k++) console_draw_small(steps[k], 8, first_y + k * 10, 15);
-  console_draw_small(s_set.disks > 1 ? "SELECT: next disk. Back here: hold 3 s, reset ST."
-                                     : "Back here: hold SELECT 3 s, then reset the ST.",
+  console_draw_small(s_set.disks > 1 ? "SELECT: next disk. Back here: reset the ST."
+                                     : "Back here: reset the ST.",
                      8, select_y, s_quiet);
   console_draw_small("Take any disk out of the ST's drive first.", 8, reminder_y, s_quiet);
 
@@ -1218,7 +1218,7 @@ static const char *const k_hints[] = {
     "Fire: play shows once the disks are on the card.",
     "Before the game starts, you see its menu's keys.",
     "In a game, SELECT puts the next disk in drive A.",
-    "Back from a game: hold SELECT 3 s, reset the ST.",
+    "Back from a game: reset the ST.",
     "Games ready to play are in the * row, offline too.",
     "A letter key jumps to its games; a digit to 0.",
     "F2: a random game from the whole catalogue.",
