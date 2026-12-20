@@ -295,23 +295,32 @@ release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04),
 `--realtime` runs the emulation at the ST's own speed. The RP's clock in EmuMD is the
 emulation's, so in fast-forward a `sleep` of the script is many seconds of the firmware's time:
 a script that photographs something timed (`preview.exp`, the disks arriving) needs it.
-md-console's scripts, all with `--sd build/sample`: `menu-controls.exp`, `hero-row.exp`,
-`browse-letters.exp`, `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes), `music-key.exp` (`--sound`: M off, a cold reset keeps it, M on), `builtin-tune.exp` (`--sound --realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound --realtime`: a warm reset, the tune plays on), `preview.exp` (`--realtime`), `walkthrough.exp` (`--realtime --record`: a
-walk through B and T and their previews, to watch), `missing-letter.exp` with a copy of the
-sample without `console/INDEX/Q.IDX` and `--md-option wifi=off`, and `fetch-list.exp` with that copy
-and the content server running on port 8080: Q's index fetched over EmuMD's Wi-Fi, and
-`fetch-disk.exp`, an 800 KB file downloaded while the menu is browsed: a copy of the sample with a
-`console/TEST` folder and a `console/NETTEST.TXT` that reads
-`console/TEST/DISK800.BIN /console/TEST/DISK800.BIN` (debug builds fetch the files that list names),
-and the content server serving a root that has the file (`head -c 819200 /dev/urandom`), slowed with
-`/_knobs?kbps=60` so the download outlasts the browsing.
+md-console's scripts. Over the sample, offline (`--sd build/sample --md-option wifi=off`):
+`menu-controls.exp`, `hero-row.exp`, `browse-letters.exp`, `keys.exp` (letters, F2, the TOS
+country), `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes),
+`music-key.exp` (`--sound`: F1 off, a cold reset keeps it, F1 on), `builtin-tune.exp` (`--sound
+--realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound
+--realtime`: a warm reset, the tune plays on), `walkthrough.exp` (`--realtime --record`: a walk
+through B and T and their previews, to watch), `missing-letter.exp` (a copy without
+`console/INDEX/Q.IDX`). Against the published host: `fetch-list.exp` and `download-led.exp` (a copy
+of the sample without `console/INDEX/Q.IDX`: Q's index fetched over EmuMD's Wi-Fi, the LED
+blinking), `fetch-disk.exp` (a disk downloaded while the menu is browsed: a copy of the sample with
+a `console/TEST` folder and a `console/NETTEST.TXT` that reads `console/DISK/04/04302DB7.D01
+/console/TEST/DISK.BIN`; debug builds fetch the files that list names), and, from an empty card
+with `--realtime`, `preview.exp`, `ready-row.exp`, `launch-select.exp` and `back-where-left.exp`
+(B17 Flying Fortress's four disks), `hints.exp`; `launch.exp` and `hero-pan.exp` (`--md-option
+wifi=off`) on a card one of those leaves.
 
 `--md-option KEY=VALUE` (repeatable) passes an option to EmuMD: `wifi=off`, `wifi=badauth`,
 `wifi=nonet`, `wifi=fail` and the rest of its guide's Wi-Fi options. EmuMD's network is this
 computer's, through slirp: the device is 10.0.2.15, and this computer is 10.0.2.2. md-console's
-EmuMD build points its `HOST` setting at `http://10.0.2.2:8080`, so start
-`tools/dev/content_server.py --port 8080` before a run that fetches; every other script runs with
-the network up and nothing to fetch.
+EmuMD build fetches from the published host, as the device does (its `HOST` setting's default).
+Scripts over the sample run with `--md-option wifi=off`, so the published lists do not replace the
+sample's mid-run; the scripts that fetch (`fetch-list`, `download-led`, `fetch-disk`, `preview`,
+`ready-row`, `launch-select`, `back-where-left`) run against the published content, most from an
+empty card. `tools/dev/content_server.py` stays for tests of the client against a slow or failing
+server; a run uses it only with EmuMD's flash kept in a file (`--md-option flash=FILE`) whose
+`HOST` setting points at `http://10.0.2.2:<port>`.
 
 ## A picture on screen as its file says: `check_picture.py`
 

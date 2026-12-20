@@ -1,10 +1,10 @@
-# SELECT during a launch (run with --realtime on a copy of the sample, the
-# content server on port 8080 holding B17's four-disk set): B17 is launched,
-# a tap puts the next disk in drive A, a hold restarts the RP into the menu,
-# and the ST's reset brings the menu back.
+# SELECT during a launch (run with --realtime on an empty card; the published
+# host): B17 Flying Fortress, four disks, is launched; a tap puts the next
+# disk in drive A, a hold restarts the RP into the menu, and the ST's reset
+# brings the menu back.
 expect hello ST hello #1: machine
-expect session menu: new ST session
-sleep 1
+expect lists sync: the list of B updated
+sleep 2
 key down
 expect b menu: DOWN at B 1
 expect hero menu: hero B17 Flying Fortress
@@ -19,7 +19,7 @@ sleep 1
 shot launch-screen
 key space
 expect start menu: START B17
-expect slot4 launch: drive A slot 4: .*/PLAY/C807D536/D04.rw
+expect slot4 launch: drive A slot 4: .*/PLAY/[0-9A-F]+/D0[1-4].rw
 expect floppy launch: the floppy is ready
 sleep 3
 select tap

@@ -28,7 +28,7 @@ expect ready-again menu: disks ready to start
 key space
 expect start menu: START
 expect taken launch: game [0-9A-F]+ of
-expect slot launch: drive A slot 1: .*/PLAY/[0-9A-F]+/D01.rw
+expect slot launch: drive A slot 1: .*/PLAY/[0-9A-F]+/D[0-9]+.rw
 expect rw Floppy image is read/write
 expect mounted Floppy image .* opened successfully in Drive A
 expect floppy launch: the floppy is ready

@@ -1,4 +1,5 @@
-# md-console's menu: the controls (run with --sd build/sample). Arrows act once
+# md-console's menu: the controls (run with --sd build/sample --md-option
+# wifi=off). Arrows act once
 # a tap, space and the stick's fire once a press, a held direction repeats
 # faster and faster, ESC leaves to GEM.
 expect hello ST hello #1: machine

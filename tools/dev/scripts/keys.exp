@@ -1,7 +1,7 @@
-# The keyboard's shortcuts while browsing (run with --sd build/sample): a
-# letter key jumps to its row and a digit to 0, by the letters printed on
-# the keyboard of TOS's country (QWERTY with the UK and US images); F2 picks a random game of the
-# whole catalogue; F1 is the music.
+# The keyboard's shortcuts while browsing (run with --sd build/sample --md-
+# option wifi=off): a letter key jumps to its row and a digit to 0, by the
+# letters printed on the keyboard of TOS's country (QWERTY with the UK and US
+# images); F2 picks a random game of the whole catalogue; F1 is the music.
 expect hello ST hello #1: machine 0x[0-9A-F]+, TOS [0-9.]+, country [0-9]+
 expect session menu: new ST session
 sleep 1
