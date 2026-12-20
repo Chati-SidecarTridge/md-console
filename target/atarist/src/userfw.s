@@ -478,14 +478,16 @@ MFP_GPIP4_BIT         equ 6          ; IERB / IMRB bit of the ACIA interrupt
 ; Hello (rp/src/include/st_session.h): the ST and the RP reboot
 ; independently and the RP keeps its state across an ST reset, the command
 ; sentinel included, so after an exit to GEM the next boot would read
-; CMD_BOOT_GEM and leave at once. userfw says hello at every boot with three
-; ROM3 reads, the TOS version's two bytes then the machine; on the hello the
+; CMD_BOOT_GEM and leave at once. userfw says hello at every boot with four
+; ROM3 reads, the TOS version's two bytes, its country (the ROM header's
+; os_conf, for the keyboard's layout), then the machine; on the hello the
 ; RP writes CMD_NOP to the sentinel and starts its session over. Windows and
 ; the machine byte: see cart_shared.h and st_session.h.
 P_COOKIES             equ $5A0        ; _p_cookies: the cookie jar, 0 on TOS 1.0x
 RESET_VECTOR_HI       equ $4          ; high word of the reset PC: $00FC on a 192 KB TOS
 TOS_ROM_192K          equ $FC0000     ; TOS header (version word at +2), 192 KB TOS
 TOS_ROM_256K          equ $E00000     ; TOS header, 256 KB TOS and later
+TOS_OS_CONF           equ $1A         ; os_conf from the version word: country << 1 | PAL
 
 ; Save area for vectors + MFP regs we'll restore on ESC exit. Lives
 ; in the top 32 bytes of the 4 KB copied-code area below ST screen
@@ -524,6 +526,7 @@ userfw:
     lea     TOS_ROM_256K+2, a0
 .hello_tos:
     move.w  (a0), d1                      ; TOS version, e.g. $0206
+    move.w  TOS_OS_CONF(a0), d2           ; os_conf: the country in bits 15..1
     moveq   #0, d0
     move.b  d1, d0                        ; low byte
     lsr.w   #8, d1                        ; high byte
@@ -531,6 +534,10 @@ userfw:
     tst.b   (a0, d1.w)
     lea     ST_TOS_LO_WINDOW, a0
     tst.b   (a0, d0.w)
+    lsr.w   #1, d2
+    andi.w  #$00FF, d2                    ; the country, e.g. 1 Germany, 3 UK
+    lea     ST_COUNTRY_WINDOW, a0
+    tst.b   (a0, d2.w)
     moveq   #0, d0                        ; no cookie jar: an ST
     move.l  P_COOKIES.w, d1
     beq.s   .hello_send

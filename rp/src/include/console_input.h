@@ -28,7 +28,19 @@ typedef enum {
 #define CONSOLE_SCAN_LEFT 0x4Bu
 #define CONSOLE_SCAN_RIGHT 0x4Du
 #define CONSOLE_SCAN_FIRE 0x39u
-#define CONSOLE_SCAN_MUSIC 0x32u /* M: the music off and on */
+#define CONSOLE_SCAN_MUSIC 0x3Bu  /* F1: the music off and on */
+#define CONSOLE_SCAN_RANDOM 0x3Cu /* F2: a random game of the catalogue */
+
+/* TOS countries whose keyboards put letters elsewhere (os_conf >> 1). */
+#define CONSOLE_COUNTRY_GERMANY 1u
+#define CONSOLE_COUNTRY_FRANCE 2u
+#define CONSOLE_COUNTRY_SWISS_FRENCH 7u
+#define CONSOLE_COUNTRY_SWISS_GERMAN 8u
+
+/* The row a key jumps to: 'A'..'Z' by the letter printed on it on the
+ * keyboard of TOS's country (QWERTZ for Germany and Switzerland, AZERTY for
+ * France, QWERTY otherwise), '0' for a digit, 0 for any other key. */
+char console_key_row(uint8_t scancode, uint8_t country);
 
 /* Repeat timing, in milliseconds. A held direction repeats after
  * CONSOLE_REPEAT_DELAY_MS; up and down every CONSOLE_REPEAT_UPDOWN_MS; left

@@ -1,0 +1,21 @@
+# The keyboard's shortcuts while browsing (run with --sd build/sample): a
+# letter key jumps to its row and a digit to 0, by the letters printed on
+# the keyboard of TOS's country (QWERTY with the UK and US images); F2 picks a random game of the
+# whole catalogue; F1 is the music.
+expect hello ST hello #1: machine 0x[0-9A-F]+, TOS [0-9.]+, country [0-9]+
+expect session menu: new ST session
+sleep 1
+key 0x2E
+expect c menu: key C, at C [0-9]+
+key 0x13
+expect r menu: key R, at R [0-9]+
+key 0x04
+expect digit menu: key 0, at 0 [0-9]+
+key 0x1E
+expect back-a menu: key A, at A [0-9]+
+key f2
+expect random menu: random game, at . [0-9]+
+sleep 1
+shot random
+key f2
+expect random2 menu: random game, at . [0-9]+

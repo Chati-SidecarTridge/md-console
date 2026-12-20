@@ -321,7 +321,9 @@
  *   $FB8Fxx  low byte (fb.c)
  *   $FB8Dxx  VBL: the DMA sound chip plays byte xx * CART_AUDIO_DMA_POS_UNIT
  *            of its ring (audio.c)
- *   $FB8Exx  the ST's features (CART_ST_FEATURE_*), after the hello */
+ *   $FB8Exx  the ST's features (CART_ST_FEATURE_*), after the hello
+ *   $FB90xx  TOS's country (the ROM header's os_conf >> 1); sent just before
+ *            the hello (st_session.h) */
 #define CART_ROM3_WINDOW_MASK        0xFF00u
 #define CART_ROM3_IKBD_COUNT_WINDOW  0x8300u
 #define CART_ROM3_BLIT_DONE_WINDOW   0x8400u
@@ -336,6 +338,7 @@
 #define CART_ROM3_STUDY_LO_WINDOW    0x8F00u
 #define CART_ROM3_DMA_POS_WINDOW     0x8D00u
 #define CART_ROM3_ST_FEATURES_WINDOW 0x8E00u
+#define CART_ROM3_COUNTRY_WINDOW     0x9000u
 #define CART_ST_FEATURE_BLITTER      0x01u
 
 /* The cart bus byte-swaps WITHIN each 16-bit word: RP stores LE,

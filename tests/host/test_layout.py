@@ -241,6 +241,8 @@ PAIRS = [
      lambda rp: rp["CART_ROM3_DMA_POS_WINDOW"]),
     ("ST features window", lambda st: rom3(st, "ST_FEATURES_WINDOW"),
      lambda rp: rp["CART_ROM3_ST_FEATURES_WINDOW"]),
+    ("TOS country window", lambda st: rom3(st, "ST_COUNTRY_WINDOW"),
+     lambda rp: rp["CART_ROM3_COUNTRY_WINDOW"]),
     ("ST feature: blitter", lambda st: st["ST_FEATURE_BLITTER"],
      lambda rp: rp["CART_ST_FEATURE_BLITTER"]),
     # The stopwatch: Timer-A's tick, in nanoseconds (fb.c converts).

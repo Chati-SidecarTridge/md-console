@@ -34,6 +34,7 @@
 #include "ff.h"
 #include "ikbd.h"
 #include "palette.h"
+#include "pico/rand.h"
 #include "pico/time.h"
 
 #define W FB_CHUNKED_W
@@ -660,11 +661,69 @@ static void act(const console_action_t *a, uint32_t now) {
           letter(), s_count ? s_focus + 1 : 0);
 }
 
+/* Straight to row `to` while browsing, at game `focus` of it (-1: where
+ * that row was left), as up and down go: the row left keeps its focus, the
+ * new one slides in from the side it lies on, its note plays. */
+static void go_to(int to, int focus, uint32_t now) {
+  if (to == s_li && (focus < 0 || focus == s_focus)) return;
+  if (s_li == READY_ROW) {
+    s_ready_focus = (uint16_t)s_focus;
+  } else {
+    s_focus_of[s_li] = (uint16_t)s_focus;
+  }
+  int from = s_li;
+  if (focus >= 0) s_focus_of[to] = (uint16_t)focus;
+  enter_letter(to);
+  if (to != from) {
+    s_slide = to < from ? -ROW_SLIDE : ROW_SLIDE;
+    s_dir_v = to < from ? -1 : 1;
+  }
+  s_focus_at = now;
+  console_sound_effect(CONSOLE_SND_LETTER, s_li + 1);
+}
+
+/* A letter key: its row (a digit: 0), when the letter has games. */
+static void key_row(uint8_t scancode, uint32_t now) {
+  char c = console_key_row(scancode, st_session_country());
+  if (!c) return;
+  int li = letter_index(c);
+  if (s_counts[li] <= 0) {
+    console_sound_effect(CONSOLE_SND_DENIED, 0);
+    return;
+  }
+  go_to(li, -1, now);
+  DPRINTF("menu: key %c, at %c %d\n", c, letter(), s_count ? s_focus + 1 : 0);
+}
+
+/* F2: a game of the whole catalogue, every game as likely. */
+static void random_game(uint32_t now) {
+  int total = 0;
+  for (int i = 0; i < CONSOLE_LETTERS; i++) total += s_counts[i] > 0 ? s_counts[i] : 0;
+  if (total == 0) return;
+  int r = (int)(get_rand_32() % (uint32_t)total);
+  int li = 0;
+  for (; li < CONSOLE_LETTERS - 1; li++) {
+    int games = s_counts[li] > 0 ? s_counts[li] : 0;
+    if (r < games) break;
+    r -= games;
+  }
+  go_to(li, r, now);
+  DPRINTF("menu: random game, at %c %d\n", letter(), s_focus + 1);
+}
+
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
     if (k.scancode == CONSOLE_SCAN_MUSIC) {
       if (k.is_press) console_sound_toggle_music();
+      continue;
+    }
+    if (k.scancode == CONSOLE_SCAN_RANDOM) {
+      if (k.is_press && s_mode == MODE_BROWSE) random_game(now);
+      continue;
+    }
+    if (console_key_row(k.scancode, st_session_country())) {
+      if (k.is_press && s_mode == MODE_BROWSE) key_row(k.scancode, now);
       continue;
     }
     console_input_key(&s_input, k.scancode, k.is_press, now);
@@ -1143,7 +1202,9 @@ static const char *const k_hints[] = {
     "In a game, SELECT puts the next disk in drive A.",
     "Back from a game: hold SELECT 3 s, reset the ST.",
     "Games ready to play are in the * row, offline too.",
-    "M: music on or off. Esc: back to the desktop.",
+    "A letter key jumps to its games; a digit to 0.",
+    "F2: a random game from the whole catalogue.",
+    "F1: music on or off. Esc: back to the desktop.",
 };
 #define HINTS ((uint32_t)(sizeof k_hints / sizeof *k_hints))
 static int s_hint = -1;
