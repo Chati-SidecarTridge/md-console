@@ -87,9 +87,9 @@ static console_input_t s_input;
 static int s_counts[CONSOLE_LETTERS]; /* -1: the letter's index is not here */
 static uint16_t s_focus_of[CONSOLE_LETTERS];
 static int s_li;                      /* the row in view: a letter, or READY_ROW */
-/* "Ready to play" (READY.BIN): the games whose disks are all on the card,
- * the row before '0'. Its games come from every letter, so each keeps its
- * letter and its place there. */
+/* The '*' row (READY.BIN), before '0': the game last played, and only it,
+ * where the menu starts after the way back from a game. It comes from any
+ * letter, so it keeps its letter and its place there. */
 #define READY_ROW (-1)
 static console_ready_t s_ready[CONSOLE_READY_MAX];
 static int s_nready;
@@ -250,33 +250,13 @@ static void load_ready_row(void) {
 
 /* A game whose disks are all on the card joins the ready row (the most
  * recent last; the oldest leaves when it is full). */
-static void mark_ready(uint32_t id, char c) {
-  for (int i = 0; i < s_nready; i++) {
-    if (s_ready[i].id == id) return;
-  }
-  if (s_nready == CONSOLE_READY_MAX) {
-    memmove(s_ready, s_ready + 1, sizeof s_ready[0] * (CONSOLE_READY_MAX - 1));
-    s_nready--;
-  }
-  s_ready[s_nready].id = id;
-  s_ready[s_nready].letter = c;
-  s_nready++;
-  console_ready_save(s_ready, s_nready);
-  DPRINTF("menu: %08lX ready to play, %d games ready\n", (unsigned long)id, s_nready);
-}
-
-/* The game played: the most recent of the ready games (READY.BIN's last),
- * where the menu starts after the way back. */
+/* The game played becomes the '*' row's one game. */
 static void mark_played(uint32_t id, char c) {
-  int at = -1;
-  for (int i = 0; i < s_nready; i++) {
-    if (s_ready[i].id == id) at = i;
-  }
-  if (at >= 0) {
-    memmove(s_ready + at, s_ready + at + 1, sizeof s_ready[0] * (s_nready - at - 1));
-    s_nready--;
-  }
-  mark_ready(id, c);
+  s_ready[0].id = id;
+  s_ready[0].letter = c;
+  s_nready = 1;
+  console_ready_save(s_ready, s_nready);
+  DPRINTF("menu: %08lX played, the '*' row\n", (unsigned long)id);
 }
 
 static void enter_letter(int li) {
@@ -411,10 +391,16 @@ void console_menu_init(bool card) {
 #if defined(_DEBUG) && (_DEBUG != 0)
   load_dev_fetches();
 #endif
-  /* Start at the games ready to play when there are any, else at A when it
-   * is there, else at the first letter that is. */
+  /* Start at the game last played when there is one, else at A when it is
+   * there, else at the first letter that is. A card from before keeps only
+   * its most recent game. */
   s_nready = console_ready_load(s_ready, CONSOLE_READY_MAX);
-  s_ready_focus = s_nready > 0 ? s_nready - 1 : 0; /* the last played, or ready */
+  if (s_nready > 1) {
+    s_ready[0] = s_ready[s_nready - 1];
+    s_nready = 1;
+    console_ready_save(s_ready, s_nready);
+  }
+  s_ready_focus = 0;
   enter_letter(s_counts[1] > 0 ? 1 : first >= 0 ? first : 1);
   if (s_nready > 0) {
     enter_letter(READY_ROW);
@@ -1219,7 +1205,7 @@ static const char *const k_hints[] = {
     "Before the game starts, you see its menu's keys.",
     "In a game, SELECT puts the next disk in drive A.",
     "Back from a game: reset the ST.",
-    "Games ready to play are in the * row, offline too.",
+    "The game you played last waits in the * row.",
     "A letter key jumps to its games; a digit to 0.",
     "F2: a random game from the whole catalogue.",
     "F1: music on or off. Esc: back to Booster.",
@@ -1814,7 +1800,6 @@ void console_menu_frame(void) {
     if (!s_disks_logged && disks_here(now)) {
       s_disks_logged = true;
       DPRINTF("menu: disks of %s here\n", s_shown.title);
-      mark_ready(s_shown.id, game_letter(s_focus));
       console_sound_effect(CONSOLE_SND_READY, 0);
     }
     draw_preview(now);

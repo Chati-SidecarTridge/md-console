@@ -1,7 +1,7 @@
 # The way back lands on the game played (run with --realtime on an empty card;
 # the published host): B's first two games have their disks fetched, B17
 # Flying Fortress first; B17 is played, the ST reset: the menu starts on the
-# ready row with B17 in the hero, the most recent of the two.
+# '*' row, which holds only the game played: B17.
 expect hello ST hello #1: machine
 expect lists sync: the list of B updated
 sleep 2
@@ -37,7 +37,7 @@ expect asks launch: the floppy runs; the ST's next boot is the menu
 sleep 2
 reset warm
 expect back launch: the ST rebooted, back to the menu
-expect start-ready menu: letter \*, 2 games
+expect start-ready menu: letter \*, 1 games
 expect hero-played menu: hero B17 Flying Fortress
 expect hello2 ST hello #1: machine
 sleep 2
