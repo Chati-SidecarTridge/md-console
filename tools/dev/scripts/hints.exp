@@ -1,0 +1,9 @@
+# The hints under the tile row: once the tune's credit has gone, a hint
+# every five seconds, one after the other (with the network up and a card).
+expect hello ST hello #1: machine
+expect first menu: hint [0-9]+
+sleep 1
+shot hint-a
+expect next menu: hint [0-9]+
+sleep 1
+shot hint-b

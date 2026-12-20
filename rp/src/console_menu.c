@@ -1043,6 +1043,40 @@ static void draw_preview(uint32_t now) {
   draw_action_bar(now);
 }
 
+/* What a first-time user needs, one line at a time under the row (every
+ * session, nothing remembered): the browsing screen's controls, and what
+ * the game's page, the disks and the launch will ask. At most 50
+ * characters, the small font's line. */
+#define HINT_MS 5000u
+static const char *const k_hints[] = {
+    "Up and down: change letter. Left and right: games.",
+    "Fire or Space: open the game in the picture.",
+    "A joystick in port 1 works as well as the arrows.",
+    "Hold a direction to move faster.",
+    "In a game's page, left and right show its shots.",
+    "The disks download in the game's page.",
+    "Fire: play shows once the disks are on the card.",
+    "Before the game starts, you see its menu's keys.",
+    "In a game, SELECT puts the next disk in drive A.",
+    "Back from a game: hold SELECT 3 s, reset the ST.",
+    "Games ready to play are in the * row, offline too.",
+    "M: music on or off. Esc: back to the desktop.",
+};
+#define HINTS ((uint32_t)(sizeof k_hints / sizeof *k_hints))
+static int s_hint = -1;
+
+/* The line's text now: a hint, or the network's state every other turn. */
+static const char *hint_or(const char *net, uint32_t now) {
+  uint32_t turn = now / HINT_MS;
+  if (net && turn % 2u == 0) return net;
+  int k = (int)((net ? turn / 2u : turn) % HINTS);
+  if (k != s_hint) {
+    s_hint = k;
+    DPRINTF("menu: hint %d\n", k + 1);
+  }
+  return k_hints[k];
+}
+
 static void draw(void) {
   fb_chunked_clear(s_ground);
   draw_row();
@@ -1052,23 +1086,23 @@ static void draw(void) {
   draw_hero();
   draw_rail();
   draw_position();
-  /* Under the row: the tune's credit, or else the network while it is not
-   * up. */
+  /* Under the row: a card problem; else the tune's credit; else the hints,
+   * taking turns with the network's state while it is not up. */
   const char *credit = console_sound_credit();
   const char *net = console_net_status();
   const char *card = console_sync_status();
-  if (card && (s_no_card || console_sync_card_full())) credit = NULL; /* the card first */
-  if (!net || s_no_card || console_sync_card_full()) net = card ? card : net;
-  if (credit || net) {
-    char line[64], text[80];
-    if (credit) {
-      snprintf(text, sizeof text, "Music: %s", credit);
-    } else {
-      snprintf(text, sizeof text, "%s", net);
-    }
-    fit(line, sizeof line, text, W - 16, CONSOLE_SMALL_W);
-    console_draw_small(line, 8, CREDIT_Y, s_quiet);
+  bool card_problem = card && (s_no_card || console_sync_card_full());
+  if (!net || card_problem) net = card ? card : net;
+  char line[64], text[80];
+  if (card_problem) {
+    snprintf(text, sizeof text, "%s", net);
+  } else if (credit) {
+    snprintf(text, sizeof text, "Music: %s", credit);
+  } else {
+    snprintf(text, sizeof text, "%s", hint_or(net, now_ms()));
   }
+  fit(line, sizeof line, text, W - 16, CONSOLE_SMALL_W);
+  console_draw_small(line, 8, CREDIT_Y, s_quiet);
 }
 
 #define PIC_FILE_BYTES 32048u /* docs/content-layout.md */
