@@ -51,7 +51,14 @@
  * (real SDK calls with barriers), so -O3 is safe. */
 #pragma GCC optimize("O3")
 
+/* 4-byte aligned on the RP. The host's compiler takes any large global
+ * array as 16-byte aligned (the x86-64 ABI) and copies rows into it with
+ * aligned vector stores, so EmuMD's build aligns it to 16. */
+#ifdef EMUMD
+uint8_t fb_chunked_buffer[FB_CHUNKED_SIZE] __attribute__((aligned(16)));
+#else
 uint8_t fb_chunked_buffer[FB_CHUNKED_SIZE] __attribute__((aligned(4)));
+#endif
 
 /* Asm worker (fb_chunked_asm.S). Processes pixels in [src, src_end)
  * into the planar layout starting at dst. */
