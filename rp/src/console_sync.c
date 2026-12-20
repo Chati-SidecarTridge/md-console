@@ -206,6 +206,8 @@ void console_sync_wrote(uint32_t bytes) {
 
 bool console_sync_low_space(void) { return s_free_known && s_free < s_margin; }
 
+bool console_sync_room_to_fill(void) { return s_free_known && s_free > 2u * s_margin; }
+
 static void count_free(void) {
   DWORD clusters = 0;
   FATFS *fs = NULL;

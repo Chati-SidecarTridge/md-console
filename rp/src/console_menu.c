@@ -1547,6 +1547,109 @@ static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
 
 /* What the screen lacks, most wanted first: the hero's picture, then the
  * visible tiles from the focus outward. */
+/* ---- In the background, whenever nothing nearer is wanted, from boot:
+ * every game's files but its disks (its tile page, title picture, shots,
+ * text and disk set), letter after letter from the one in view, wrapping
+ * once round the catalogue, once the lists are all on the card (a list that
+ * changes starts it over), so the card fills with it while the user
+ * browses. One game's record read at a time, one card check a frame; it
+ * stops while the card has less than twice the eviction margin free, so it
+ * never makes the cache evict what it fetched. ---- */
+static const int8_t k_bg_files[] = {AHEAD_TIL, AHEAD_PIC, AHEAD_MNU, AHEAD_TXT, AHEAD_SET,
+                                    AHEAD_PLY};
+#define BG_FILES ((int)(sizeof k_bg_files / sizeof *k_bg_files))
+static struct {
+  bool started, done;
+  int first_li;     /* where the lap started */
+  int li, k;        /* the game the walk is at */
+  bool loaded;      /* its record read */
+  int file;         /* its next file, an index in k_bg_files */
+  bool checked;     /* that file asked of the card */
+  ahead_t game;
+} s_bg;
+
+/* The walk starts over (a new list, a new catalogue): from the letter in view. */
+static void restart_background(void) {
+  memset(&s_bg, 0, sizeof s_bg);
+}
+
+static void background_next_game(void) {
+  s_bg.loaded = false;
+  s_bg.file = 0;
+  s_bg.checked = false;
+  if (++s_bg.k < (s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0)) return;
+  s_bg.k = 0;
+  s_bg.li = (s_bg.li + 1) % CONSOLE_LETTERS;
+  if (s_bg.li == s_bg.first_li) {
+    s_bg.done = true;
+    DPRINTF("menu: background done, every game's files on the card\n");
+  } else {
+    DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
+  }
+}
+
+static void background_wants(console_want_t *w, int *n, uint32_t now) {
+  if (s_bg.done || *n >= CONSOLE_WANTS_MAX || !console_sync_room_to_fill()) return;
+  if (console_sync_busy()) return; /* the lists first: the walk needs them all */
+  if (!s_bg.started) {
+    s_bg.started = true;
+    s_bg.first_li = s_bg.li = s_li == READY_ROW ? 0 : s_li;
+    DPRINTF("menu: background from %c\n", console_rail_letter(s_bg.li));
+  }
+  for (int guard = 0; guard < CONSOLE_LETTERS && s_counts[s_bg.li] <= 0 && !s_bg.done; guard++) {
+    s_bg.k = s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0; /* past its end */
+    background_next_game();
+  }
+  if (s_bg.done) return;
+  if (!s_bg.loaded) { /* one record a frame */
+    console_game_t rec;
+    memset(&s_bg.game, 0, sizeof s_bg.game);
+    s_bg.game.letter = console_rail_letter(s_bg.li);
+    s_bg.game.pos = (int16_t)s_bg.k;
+    if (console_index_record(s_bg.game.letter, (unsigned)s_bg.k, &rec)) {
+      s_bg.game.filled = true;
+      s_bg.game.flags = rec.flags;
+      s_bg.game.disks = rec.disks ? rec.disks : 1;
+      s_bg.game.id = rec.id;
+      s_bg.game.menu_id = rec.menu_id;
+      s_bg.game.set_id = rec.set_id;
+      s_bg.game.set_crc = rec.set_crc;
+      memcpy(s_bg.game.crc, rec.crc, sizeof s_bg.game.crc);
+      s_bg.loaded = true;
+    } else {
+      background_next_game();
+    }
+    return;
+  }
+  while (s_bg.file < BG_FILES) {
+    int f = k_bg_files[s_bg.file];
+    console_want_t x;
+    /* A tile page once, with the first of its games the walk meets. */
+    bool page_first = s_bg.k % (int)CONSOLE_TILES_A_PAGE == 0;
+    if ((f == AHEAD_TIL && !page_first) || !ahead_file(&s_bg.game, f, &x)) {
+      s_bg.file++;
+      s_bg.checked = false;
+      continue;
+    }
+    if (!s_bg.checked) { /* one card check a frame */
+      s_bg.checked = true;
+      if (console_sync_have(&x, true)) {
+        s_bg.file++;
+        s_bg.checked = false;
+      }
+      return;
+    }
+    if (console_sync_have(&x, false) || console_sync_failed(x.path, now)) {
+      s_bg.file++; /* it arrived, or it failed: on to the next */
+      s_bg.checked = false;
+      continue;
+    }
+    want(w, n, x.path, x.size, x.crc);
+    return;
+  }
+  background_next_game();
+}
+
 static int s_nscreen; /* how many of the wants the screen shows */
 
 static int wants(console_want_t *w, uint32_t now) {
@@ -1556,6 +1659,7 @@ static int wants(console_want_t *w, uint32_t now) {
     n = preview_wants(w, n);
     s_nscreen = n;
     ahead_wants(w, &n, now);
+    background_wants(w, &n, now);
     return n;
   }
   if (s_has_shown && !s_hero_picture &&
@@ -1583,6 +1687,7 @@ static int wants(console_want_t *w, uint32_t now) {
   if (!console_sync_low_space() && console_sound_wanted(&tune)) {
     want(w, &n, tune.path, tune.size, tune.crc);
   }
+  background_wants(w, &n, now); /* then the rest of the catalogue */
   return n;
 }
 
@@ -1610,6 +1715,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     }
     forget_ahead(c); /* its games' records read again from the new list */
     plan_ahead();
+    restart_background(); /* a list changed: the walk starts over */
     /* The hero's record from the new list (its flags, its files' checksums);
      * the preview keeps the one it opened with. */
     if (s_has_shown && s_mode == MODE_BROWSE && s_focus < s_count &&

@@ -3,7 +3,7 @@
 # and joins the ready row; up from '0' reaches it, and after a cold reset the
 # menu starts on it.
 expect hello ST hello #1: machine
-expect lists sync: the list of B updated
+expect lists sync: the catalogue is up to date
 sleep 2
 key down
 expect b menu: DOWN at B 1

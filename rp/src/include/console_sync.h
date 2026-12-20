@@ -77,6 +77,10 @@ bool console_sync_busy(void);
 /* True while the card has less than the margin free: look-ahead waits. */
 bool console_sync_low_space(void);
 
+/* True while the card has more than twice the margin free: the background
+ * fill stops below that, so it never makes the cache evict to refill. */
+bool console_sync_room_to_fill(void);
+
 /* Drops a download on its way when its path starts with `prefix` (a
  * preview left: "DISK/"), so the slot is free for what comes next. */
 void console_sync_drop(const char *prefix);
