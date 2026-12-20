@@ -56,6 +56,10 @@ uint32_t console_net_bytes(void);
  * nothing of it. */
 void console_net_cancel(void);
 
+/* The download in flight stopped at once, its file closed on the card:
+ * before the RP restarts. */
+void console_net_stop(void);
+
 /* The fetch's state; DONE and FAILED are reported once, then IDLE. */
 console_fetch_t console_net_fetch_result(void);
 

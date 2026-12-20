@@ -1,0 +1,9 @@
+# ESC goes back to Booster (run with --sd build/sample --md-option wifi=off):
+# Booster becomes the boot app in the global settings, the ST is asked for
+# a cold reset (CMD_RESET), and the RP restarts into Booster.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key esc
+expect esc menu: ESC, back to Booster
+expect returning Returning to Booster

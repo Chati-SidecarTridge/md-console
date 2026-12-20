@@ -255,6 +255,14 @@ void console_net_cancel(void) {
   if (s_fetch == CONSOLE_FETCH_BUSY) download_cancel();
 }
 
+void console_net_stop(void) {
+  if (s_fetch != CONSOLE_FETCH_BUSY) return;
+  download_cancel();
+  download_finish(); /* its file closed now: nothing polls after this */
+  s_fetch = CONSOLE_FETCH_FAILED;
+  DPRINTF("net: download stopped\n");
+}
+
 console_fetch_t console_net_fetch_result(void) {
   console_fetch_t r = s_fetch;
   if (r == CONSOLE_FETCH_DONE || r == CONSOLE_FETCH_FAILED) {

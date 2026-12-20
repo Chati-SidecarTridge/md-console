@@ -30,6 +30,7 @@ typedef enum {
 #define CONSOLE_SCAN_FIRE 0x39u
 #define CONSOLE_SCAN_MUSIC 0x3Bu  /* F1: the music off and on */
 #define CONSOLE_SCAN_RANDOM 0x3Cu /* F2: a random game of the catalogue */
+#define CONSOLE_SCAN_ESC 0x01u    /* Esc: back to Booster */
 
 /* TOS countries whose keyboards put letters elsewhere (os_conf >> 1). */
 #define CONSOLE_COUNTRY_GERMANY 1u

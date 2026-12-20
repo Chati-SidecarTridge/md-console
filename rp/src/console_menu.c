@@ -390,6 +390,7 @@ static bool s_no_card;
 
 void console_menu_init(bool card) {
   s_no_card = !card;
+  ikbd_set_esc_auto_exit(false); /* ESC goes back to Booster, below */
   SettingsConfigEntry *pf = settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_PREFETCH);
   s_prefetch = pf ? atoi(pf->value) : 3;
   if (s_prefetch < 0) s_prefetch = 0;
@@ -711,9 +712,26 @@ static void random_game(uint32_t now) {
   DPRINTF("menu: random game, at %c %d\n", letter(), s_focus + 1);
 }
 
+/* ESC: back to Booster. The card is left quiet first: a download in flight
+ * is stopped and its file closed, the launch screen's copy closed, the
+ * recency written; then Booster becomes the boot app and the RP restarts
+ * (the ST waits a couple of seconds in its own RAM, then cold-resets into
+ * Booster's cartridge). */
+static void back_to_booster(void) {
+  DPRINTF("menu: ESC, back to Booster\n");
+  console_launch_prepare_cancel();
+  console_net_stop();
+  console_sync_save_now();
+  st_session_return_to_booster();
+}
+
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
+    if (k.scancode == CONSOLE_SCAN_ESC) {
+      if (k.is_press) back_to_booster();
+      continue;
+    }
     if (k.scancode == CONSOLE_SCAN_MUSIC) {
       if (k.is_press) console_sound_toggle_music();
       continue;
@@ -1204,7 +1222,7 @@ static const char *const k_hints[] = {
     "Games ready to play are in the * row, offline too.",
     "A letter key jumps to its games; a digit to 0.",
     "F2: a random game from the whole catalogue.",
-    "F1: music on or off. Esc: back to the desktop.",
+    "F1: music on or off. Esc: back to Booster.",
 };
 #define HINTS ((uint32_t)(sizeof k_hints / sizeof *k_hints))
 static int s_hint = -1;
@@ -1475,25 +1493,32 @@ static bool ahead_file(const ahead_t *a, int f, console_want_t *w) {
 }
 
 /* The files ahead the card lacks, after what the screen wants, the likeliest
- * first: the focused game's own preview (Fire on it is the next step most
- * often; its text and disk set are small), then what browsing shows of the
- * games and letters ahead (title pictures, tile pages) by distance, then
- * their previews' files. */
+ * first. While the user is on the move, what browsing will show next: the
+ * title pictures and tile pages of the games and letters ahead, by
+ * distance; then the focused game's own preview (text, disk set, shots);
+ * then the others' previews. Once the focus has rested (AHEAD_REST_MS),
+ * Fire is the likeliest step and the focused game's preview comes first. */
+#define AHEAD_REST_MS 1500u
+enum { PASS_FOCUS, PASS_BROWSE, PASS_EXTRAS };
 static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
-  static const int8_t k_pass[3][4] = {{AHEAD_TXT, AHEAD_SET, AHEAD_MNU, AHEAD_PLY},
-                                      {AHEAD_PIC, AHEAD_TIL, -1, -1},
-                                      {AHEAD_PLY, AHEAD_MNU, AHEAD_TXT, AHEAD_SET}};
+  static const int8_t k_files[3][4] = {{AHEAD_TXT, AHEAD_SET, AHEAD_MNU, AHEAD_PLY},
+                                       {AHEAD_PIC, AHEAD_TIL, -1, -1},
+                                       {AHEAD_PLY, AHEAD_MNU, AHEAD_TXT, AHEAD_SET}};
+  bool resting = now - s_focus_at >= AHEAD_REST_MS;
+  const int order[3] = {resting ? PASS_FOCUS : PASS_BROWSE, resting ? PASS_BROWSE : PASS_FOCUS,
+                        PASS_EXTRAS};
   if (console_sync_low_space()) return;
   int asks = AHEAD_ASKS_A_FRAME;
-  for (int p = 0; p < 3; p++) {
+  for (int o = 0; o < 3; o++) {
+    int p = order[o];
     for (int i = 0; i < s_nahead; i++) {
       ahead_t *a = &s_ahead[i];
       if (!a->filled) continue;
       bool is_focus = s_ahead_focus && i == 0;
-      if (is_focus != (p == 0)) continue; /* the focus only in the first pass */
-      for (int j = 0; j < 4 && k_pass[p][j] >= 0; j++) {
+      if (is_focus != (p == PASS_FOCUS)) continue; /* the focus: its own pass */
+      for (int j = 0; j < 4 && k_files[p][j] >= 0; j++) {
         if (*n >= CONSOLE_WANTS_MAX) return;
-        int f = k_pass[p][j];
+        int f = k_files[p][j];
         uint8_t bit = (uint8_t)(1u << f);
         console_want_t x;
         if (a->done & bit) continue;

@@ -1,7 +1,7 @@
 # md-console's menu: the controls (run with --sd build/sample --md-option
 # wifi=off). Arrows act once
 # a tap, space and the stick's fire once a press, a held direction repeats
-# faster and faster, ESC leaves to GEM.
+# faster and faster, ESC goes back to Booster (esc-booster.exp).
 expect hello ST hello #1: machine
 # with --record, run.avi starts here (a plain ST's recording from power-on stays blank)
 video
