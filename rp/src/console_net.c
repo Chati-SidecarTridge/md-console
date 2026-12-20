@@ -168,12 +168,37 @@ static void poll_fetch(void) {
   s_fetch = CONSOLE_FETCH_DONE;
 }
 
+/* The green LED, on the Wi-Fi chip, blinks while a file downloads and is
+ * off otherwise: toggled by time, so a stalled transfer still blinks, and
+ * written over the chip's bus only when it changes. */
+#define LED_HALF_PERIOD_US 125000u /* 4 Hz */
+static bool s_led;
+static uint64_t s_led_from; /* when the download in flight started */
+volatile uint32_t consoleNetLedToggles; /* over SWD */
+
+static void update_led(void) {
+  bool on = false;
+  if (s_fetch == CONSOLE_FETCH_BUSY) {
+    if (s_led_from == 0) s_led_from = time_us_64();
+    on = ((time_us_64() - s_led_from) / LED_HALF_PERIOD_US) % 2u == 0;
+  } else {
+    s_led_from = 0;
+  }
+  if (on == s_led) return;
+  s_led = on;
+  consoleNetLedToggles++;
+#ifdef CYW43_WL_GPIO_LED_PIN
+  cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
+#endif
+}
+
 void console_net_poll(void) {
   if (s_state == CONSOLE_NET_OFF) return;
   network_safePoll();
   if (s_state == CONSOLE_NET_JOINING) poll_join();
   if (s_state == CONSOLE_NET_UP && s_fetch != CONSOLE_FETCH_BUSY) poll_link();
   if (s_fetch == CONSOLE_FETCH_BUSY) poll_fetch();
+  update_led();
 }
 
 console_net_state_t console_net_state(void) { return s_state; }
