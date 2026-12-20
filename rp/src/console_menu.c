@@ -216,6 +216,9 @@ static int game_pos(int k) { return s_li == READY_ROW ? s_row_pos[k] : k; }
 static int letter_index(char c) { return c == '0' ? 0 : c - 'A' + 1; }
 
 /* The letter in view: its ids and flags in one pass, its focus as left. */
+/* The way the user last went along the row and along the rail: the
+ * prefetch looks that way (right and down until they move). */
+static int s_dir_h = 1, s_dir_v = 1;
 /* Games and letters ahead to load (the app's PREFETCH setting, at most
  * PREFETCH_MAX). */
 #define PREFETCH_MAX 6
@@ -606,13 +609,16 @@ static void act(const console_action_t *a, uint32_t now) {
   switch (a->button) {
     case CONSOLE_LEFT:
       if (s_focus > 0) s_focus--;
+      s_dir_h = -1;
       break;
     case CONSOLE_RIGHT:
       if (s_focus < s_count - 1) s_focus++;
+      s_dir_h = 1;
       break;
     case CONSOLE_UP:
     case CONSOLE_DOWN: {
       int to = s_li + (a->button == CONSOLE_UP ? -1 : 1);
+      s_dir_v = a->button == CONSOLE_UP ? -1 : 1;
       if (to >= (s_nready > 0 ? READY_ROW : 0) && to < CONSOLE_LETTERS) {
         if (s_li == READY_ROW) {
           s_ready_focus = (uint16_t)s_focus;
@@ -1253,8 +1259,9 @@ static void page_path(char *out, char c, int page) {
   snprintf(out, CONSOLE_WANT_PATH, "TILE/%c/%02d.TIL", c, page);
 }
 
-/* ---- Ahead of the user: the next games of the row and the next letters
- * down the rail (where each one's focus lands), each with what browsing
+/* ---- Ahead of the user: the next games along the row and the next letters
+ * along the rail (where each one's focus lands), the way the user last went
+ * on each, each with what browsing
  * shows and what its preview opens; never disks. Planned when the hero
  * settles, a record read a frame, a file checked on the card once. ---- */
 
@@ -1291,11 +1298,11 @@ static void plan_ahead(void) {
     pos[n++] = (int16_t)game_pos(s_focus);
   }
   int lis[PREFETCH_MAX];
-  int nl = console_ahead_letters(s_li, s_counts, CONSOLE_LETTERS, s_prefetch, lis);
+  int nl = console_ahead_letters(s_li, s_counts, CONSOLE_LETTERS, s_prefetch, s_dir_v, lis);
   char names[2 * PREFETCH_MAX + 1]; /* "B C D" */
   for (int d = 0; d < s_prefetch; d++) {
-    int k = s_focus + 1 + d;
-    if (k < s_count) {
+    int k = s_focus + s_dir_h * (1 + d);
+    if (k >= 0 && k < s_count) {
       at[n] = game_letter(k);
       pos[n++] = (int16_t)game_pos(k);
       games++;
@@ -1325,7 +1332,10 @@ static void plan_ahead(void) {
   for (int i = 0; same && i < n; i++) same = old[i].letter == at[i] && old[i].pos == pos[i];
   s_nahead = n;
   s_ahead_focus = focus;
-  if (!same) DPRINTF("menu: ahead %d games, letters %s\n", games, nl ? names : "none");
+  if (!same) {
+    DPRINTF("menu: ahead %d games %s, letters %s %s\n", games, s_dir_h > 0 ? "right" : "left",
+            s_dir_v > 0 ? "down" : "up", nl ? names : "none");
+  }
 }
 
 /* A letter's list changed: what was read or checked for its games is read

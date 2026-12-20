@@ -29,10 +29,11 @@ int console_row_visible(int scroll, int count, int screen_w, int *first,
  * way, at least a pixel. */
 int console_ease(int now, int target);
 
-/* The letters ahead of row `li` down the rail (-1 is the ready row, before
- * the first letter): up to `n` of the `letters` whose count is above 0, in
- * order, none after the last. Returns how many it put in `out`. */
-int console_ahead_letters(int li, const int *counts, int letters, int n, int *out);
+/* The letters ahead of row `li` on the rail, down (`dir` 1) or up (-1)
+ * (-1 is the ready row, before the first letter): up to `n` of the
+ * `letters` whose count is above 0, nearest first, none past either end.
+ * Returns how many it put in `out`. */
+int console_ahead_letters(int li, const int *counts, int letters, int n, int dir, int *out);
 
 /* The position bar's marker for `focus` of `count` in a bar `bar_w` wide:
  * its left edge (from the bar's) and width (a window of 4 games, at least 3
