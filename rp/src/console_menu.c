@@ -385,9 +385,10 @@ static bool s_no_card;
 void console_menu_init(bool card) {
   s_no_card = !card;
   console_input_init(&s_input);
-  /* The keyboard works in every mode; both ports as joysticks, so a stick
-   * in either one drives the menu. */
-  ikbd_set_input_mode(IKBD_INPUT_JOYSTICKS);
+  /* The keyboard works in every mode; the stick in port 1, where games
+   * expect it. Port 0 stays the mouse: read as a joystick, a mouse there
+   * holds impossible directions (down, left and right at once) for ever. */
+  ikbd_set_input_mode(IKBD_INPUT_MOUSE_JOY1);
   memset(s_tiles, 0, sizeof s_tiles);
   memset(s_focus_of, 0, sizeof s_focus_of);
   int first = -1;
@@ -417,7 +418,7 @@ void console_menu_init(bool card) {
 
 void console_menu_restart(void) {
   console_input_init(&s_input);
-  ikbd_set_input_mode(IKBD_INPUT_JOYSTICKS);
+  ikbd_set_input_mode(IKBD_INPUT_MOUSE_JOY1);
   palette_set(s_pal_sent);
   DPRINTF("menu: new ST session\n");
 }
@@ -656,10 +657,9 @@ static void read_controls(uint32_t now) {
     }
     console_input_key(&s_input, k.scancode, k.is_press, now);
   }
-  ikbd_joystick_t j0, j1;
-  ikbd_read_joystick(0, &j0);
+  ikbd_joystick_t j1;
   ikbd_read_joystick(1, &j1);
-  console_input_sticks(&s_input, (uint8_t)(j0.state | j1.state), now);
+  console_input_sticks(&s_input, j1.state, now);
   console_action_t actions[6];
   unsigned n = console_input_poll(&s_input, now, actions, 6);
   for (unsigned i = 0; i < n; i++) act(&actions[i], now);
@@ -1256,7 +1256,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
       DPRINTF("menu: hero picture %08lX after %lu ms\n", (unsigned long)s_shown.id,
               (unsigned long)(now - s_hero_want_at));
       s_has_shown = false; /* loaded again for the same game */
-      show_game(s_focus);
+      change_picture(SWAP_HERO, 0); /* and faded in to its palette */
     }
   }
 }

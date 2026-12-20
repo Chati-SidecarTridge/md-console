@@ -64,8 +64,7 @@ void console_input_init(console_input_t *in);
 void console_input_key(console_input_t *in, uint8_t scancode, bool press,
                        uint32_t now_ms);
 
-/* The joysticks' switches closed now (IKBD_JOY_* bits of both ports, or-ed)
- * at now_ms. */
+/* The joystick's switches closed now (IKBD_JOY_* bits) at now_ms. */
 void console_input_sticks(console_input_t *in, uint8_t state,
                           uint32_t now_ms);
 
