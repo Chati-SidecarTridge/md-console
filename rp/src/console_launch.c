@@ -5,6 +5,7 @@
 #include "console_launch.h"
 
 #include "aconfig.h"
+#include "blink.h"
 #include "cart_shared.h"
 #include "commemul.h"
 #include "console_content.h"
@@ -255,5 +256,6 @@ void console_launch_run(const console_launch_t *launch) {
     settings_put_string(aconfig_getContext(), ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED,
                         "false");
   }
+  blink_init(); /* the green LED shows the floppy's activity */
   console_floppy_run(); /* does not return */
 }

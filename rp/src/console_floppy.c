@@ -5,6 +5,7 @@
  */
 #include "console_floppy.h"
 
+#include "blink.h"
 #include "chandler.h"
 #include "console_launch.h"
 #include "fb_chunked.h"
@@ -69,6 +70,7 @@ void console_floppy_run(void) {
     select_poll();
     chandler_loop();
     floppy_tick();
+    blink_poll();
     if (s_to_menu) {
       DPRINTF("launch: the ST rebooted, back to the menu\n");
       floppy_flush(); /* the game's writes on the card before the restart */

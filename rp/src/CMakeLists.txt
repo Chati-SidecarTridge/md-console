@@ -127,6 +127,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         emul.c
         console_input.c
         console_intro.c
+        blink.c
         console_menu.c
         console_launch.c
         chandler.c
