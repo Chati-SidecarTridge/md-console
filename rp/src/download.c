@@ -61,6 +61,9 @@ static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
 // once, falls slowly) fits, and none at all when the budget is 0; but the
 // body never waits longer than DOWNLOAD_WRITE_STARVE_US for a piece.
 #define DOWNLOAD_WRITE_STARVE_US 100000u
+// A budget this large always writes a piece, however long the recent ones
+// took: the caller's fixed budget after a late frame.
+#define DOWNLOAD_WRITE_ONE_US 5000u
 static uint32_t writeBudgetUs = 5000;
 static uint32_t pieceUs = 4000;
 static uint32_t lastPieceAt;
@@ -165,11 +168,14 @@ static bool writePendingPiece(void) {
 // them so more of the body keeps arriving.
 static void writePending(void) {
   uint32_t t0 = time_us_32();
+  int written = 0;
   while (pending != NULL) {
     uint32_t now = time_us_32();
     bool starved = now - lastPieceAt >= DOWNLOAD_WRITE_STARVE_US;
-    if ((now - t0) + pieceUs > writeBudgetUs && !starved) break;
+    bool one = written == 0 && writeBudgetUs >= DOWNLOAD_WRITE_ONE_US;
+    if ((now - t0) + pieceUs > writeBudgetUs && !starved && !one) break;
     if (!writePendingPiece()) break;
+    written++;
     if (!request.complete) {
       async_context_poll(cyw43_arch_async_context());
     }

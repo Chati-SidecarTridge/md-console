@@ -16,6 +16,7 @@
 #include "console_cache.h"
 #include "console_content.h"
 #include "console_net.h"
+#include "console_sound.h"
 #include "constants.h"
 #include "debug.h"
 #include "ff.h"
@@ -509,6 +510,7 @@ static void commit(uint32_t now) {
     path_of("MUSIC/TUNES.IDX", path);
     f_unlink(path);
     f_rename(fresh, path);
+    console_sound_tunes_changed(); /* the wanted tune's size and CRC again */
   }
   path_of("CATALOG.BIN", path);
   path_of("CATALOG.NEW", fresh);

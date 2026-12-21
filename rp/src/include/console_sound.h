@@ -44,6 +44,9 @@ const char *console_sound_credit(void);
 #include "console_sync.h"
 bool console_sound_wanted(console_want_t *w);
 /* A wanted file arrived: the next missing tune is looked for again. */
+/* The tunes' list was replaced (a catalogue update): the wanted tune's entry
+ * is looked up again, its size and CRC may have changed. */
+void console_sound_tunes_changed(void);
 void console_sound_arrived(const char *path);
 
 #endif /* CONSOLE_SOUND_H */

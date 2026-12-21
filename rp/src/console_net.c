@@ -238,7 +238,15 @@ static void poll_fetch(void) {
   if (rd == NULL) { /* no room to wait: renamed at once, as before */
     char tmp[DOWNLOAD_BUFFLINE_SIZE];
     download_getTmpPath(tmp);
-    s_fetch = rename_into_place(tmp, s_dest) ? CONSOLE_FETCH_DONE : CONSOLE_FETCH_FAILED;
+    if (!rename_into_place(tmp, s_dest)) {
+      s_fetch = CONSOLE_FETCH_FAILED;
+      return;
+    }
+    download_stats_t st;
+    download_getStats(&st);
+    DPRINTF("net: fetched %s, %lu bytes\n", s_dest, (unsigned long)st.bytes);
+    console_sync_wrote(st.bytes); /* the free space counted, timers left out */
+    s_fetch = CONSOLE_FETCH_DONE;
     return;
   }
   download_getTmpPath(rd->tmp);
@@ -347,6 +355,9 @@ void console_net_poll(void) {
 }
 
 void console_net_frame_work(uint32_t us) {
+  /* A pass that renamed a file or opened a picture is no measure of the
+   * next: a sample counts for one frame at most. */
+  if (us > 20000u) us = 20000u;
   s_work_us = us > s_work_us ? us : s_work_us - (s_work_us - us) / 4;
 }
 

@@ -298,6 +298,10 @@ bool console_sound_wanted(console_want_t *w) {
   return true;
 }
 
+void console_sound_tunes_changed(void) {
+  if (s_wanted >= 0) find_wanted_entry();
+}
+
 void console_sound_arrived(const char *path) {
   if (s_wanted >= 0 && strncmp(path, "MUSIC/", 6) == 0) choose_wanted();
 }
