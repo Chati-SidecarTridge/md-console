@@ -98,6 +98,14 @@ static void fail(download_err_t err) {
   deleteTmpFile();
 }
 
+// The result callback runs from lwIP's poll, which may run while the frame
+// waits for the ST (fb_set_wait_hook): it leaves the card to download_poll().
+static bool failPending = false;
+static void failSoon(download_err_t err) {
+  downloadError = err;
+  failPending = true;
+}
+
 // Write one piece of the queued body, and open the TCP window by as much
 // while the connection is still up (httpc frees it when the request ends).
 // False when there is no whole piece to write yet, or the write failed.
@@ -327,7 +335,7 @@ static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
   }
   // A failure the callbacks already named: a status, a write, the redirects.
   if (downloadError != DOWNLOAD_OK) {
-    fail(downloadError);
+    failSoon(downloadError);
     return;
   }
   // httpcResult first: a timeout arrives with err == ERR_OK and srvRes == 0.
@@ -338,13 +346,13 @@ static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
       downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
       return;
     }
-    fail(httpcResult == HTTPC_RESULT_ERR_TIMEOUT ? DOWNLOAD_TIMEOUT_ERROR
-                                                 : DOWNLOAD_TRANSFER_ERROR);
+    failSoon(httpcResult == HTTPC_RESULT_ERR_TIMEOUT ? DOWNLOAD_TIMEOUT_ERROR
+                                                     : DOWNLOAD_TRANSFER_ERROR);
     return;
   }
   if (srvRes < 200 || srvRes >= 300) {
     httpStatus = (int)srvRes;
-    fail(DOWNLOAD_HTTPSTATUS_ERROR);
+    failSoon(DOWNLOAD_HTTPSTATUS_ERROR);
     return;
   }
   transferDone = true;
@@ -456,6 +464,7 @@ static download_err_t issue(const char *url) {
 
 download_err_t download_start() {
   cancelRequested = false;
+  failPending = false;
   // Download the file at the URL set with download_setFilepath() to the app
   // folder, through tmp.download. It is saved under the name at the end of
   // that URL, whatever redirects it goes through.
@@ -491,6 +500,11 @@ download_err_t download_start() {
 }
 
 download_poll_t download_poll() {
+  if (failPending) {
+    failPending = false;
+    fail(downloadError);
+    return DOWNLOAD_POLL_ERROR;
+  }
   if (cancelRequested && request.complete && downloadStatus != DOWNLOAD_STATUS_FAILED) {
     fail(DOWNLOAD_FORCEDABORT_ERROR);  // whatever arrived goes with the file
     return DOWNLOAD_POLL_ERROR;

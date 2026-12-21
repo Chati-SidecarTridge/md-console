@@ -15,6 +15,7 @@
 #include "aconfig.h"
 #include "debug.h"
 #include "download.h"
+#include "fb.h"
 #include "ff.h"
 #include "gconfig.h"
 #include "network.h"
@@ -65,6 +66,21 @@ static bool start_join(void) {
   return true;
 }
 
+/* While the frame waits for the ST's acknowledgement (most of a frame, at
+ * times), lwIP and the Wi-Fi chip are polled too, every half millisecond,
+ * so a connection's answer, a response or a window does not wait for the
+ * next pass of the main loop. Nothing here touches the card: the body is
+ * queued, and written after the frame (download.c). */
+#define WAIT_POLL_US 500u
+
+static void wait_poll(void) {
+  static uint32_t last;
+  uint32_t now = time_us_32();
+  if (now - last < WAIT_POLL_US) return;
+  last = now;
+  network_safePoll();
+}
+
 void console_net_init(void) {
   SettingsConfigEntry *host =
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
@@ -96,6 +112,7 @@ void console_net_init(void) {
     return;
   }
   DPRINTF("net: host %s\n", s_host[0] ? s_host : "(none)");
+  fb_set_wait_hook(wait_poll);
   s_attempt = 0;
   start_join();
 }

@@ -360,6 +360,10 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece) {
       (uint16_t)(mode | (piece << 8));
 }
 
+static void (*s_wait_hook)(void);
+
+void fb_set_wait_hook(void (*hook)(void)) { s_wait_hook = hook; }
+
 void fb_publish(void) {
   /* 1. Transpose chunked -> planar, in place in the chunky buffer (RP RAM,
    *    dual-core). This is the slow part (~1 ms) but it does NOT touch the
@@ -376,6 +380,7 @@ void fb_publish(void) {
   uint32_t t_wait = time_us_32();
   while (s_vbl_seen == s_vbl_published) {
     fb_pump_rom3();
+    if (s_wait_hook) s_wait_hook();
     if (time_us_32() - t_wait > FB_VSYNC_TIMEOUT_US) {
       fbAckTimeouts++;
       break;
