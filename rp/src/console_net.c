@@ -56,9 +56,6 @@ static absolute_time_t s_next_check;
 static char s_ssid[MAX_SSID_LENGTH];
 static char s_host[DOWNLOAD_BUFFLINE_SIZE];
 
-static console_fetch_t s_fetch = CONSOLE_FETCH_IDLE;
-static char s_url[DOWNLOAD_URL_SIZE];
-static char s_dest[DOWNLOAD_BUFFLINE_SIZE];
 
 static void set_state(console_net_state_t state, const char *status) {
   s_state = state;
@@ -95,6 +92,7 @@ static void wait_poll(void) {
 }
 
 void console_net_init(void) {
+  download_use(0); /* the first download's state, before any download call */
   SettingsConfigEntry *host =
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
   snprintf(s_host, sizeof s_host, "%s", host ? host->value : "");
@@ -186,11 +184,8 @@ static void make_parents(const char *path) {
 }
 
 volatile console_net_times_t consoleNetTimes;
-static uint32_t s_started_us; /* this file's start: console_net_fetch called */
-static uint32_t s_sent_us;    /* its request sent: console_net_fetch returned */
 static uint32_t s_ended_us;   /* the last file's end, 0 before the first */
 static uint32_t s_checks_at;  /* consoleNetTimes.checks at the last file's end */
-static uint32_t s_gap_us;     /* from it to this file's start, 0 if longer than 1 s */
 
 /* The ready file renamed into place: an older one there goes first, only
  * when there is one; its folders are made only when the rename finds none. */
@@ -219,7 +214,27 @@ typedef struct {
   download_stats_t st;
   uint32_t started, sent, seen, closed, gap;
 } ready_t;
-static ready_t *s_ready;
+
+/* A download on its way: DOWNLOAD_SLOTS of them, each its own download.c
+ * state (download_use()). Slot 0 is console_sync's first, slot 1 its second
+ * file at once; the functions here act on the slot use_slot() chose (n). */
+typedef struct {
+  console_fetch_t fetch;
+  char url[DOWNLOAD_URL_SIZE];
+  char dest[DOWNLOAD_BUFFLINE_SIZE];
+  uint32_t started; /* this file's start: the fetch asked for */
+  uint32_t sent;    /* its request sent */
+  uint32_t gap;     /* from the last file's end to this start, 0 if over 1 s */
+  ready_t *ready;   /* whole and checked, waiting for its rename */
+} fetch_slot_t;
+static fetch_slot_t s_slots[DOWNLOAD_SLOTS];
+static fetch_slot_t *n = &s_slots[0];
+
+static bool use_slot(int slot) {
+  if (slot < 0 || slot >= DOWNLOAD_SLOTS || !download_use(slot)) return false;
+  n = &s_slots[slot];
+  return true;
+}
 
 static void poll_fetch(void) {
   download_poll_t r = download_poll();
@@ -229,43 +244,45 @@ static void poll_fetch(void) {
   uint32_t closed = time_us_32();
   s_ended_us = seen ? seen : 1u; /* the next request may go out from here */
   if (r != DOWNLOAD_POLL_COMPLETED || err != DOWNLOAD_OK) {
-    DPRINTF("net: fetch failed, %s (error %d, HTTP %d)\n", s_url, err,
+    DPRINTF("net: fetch failed, %s (error %d, HTTP %d)\n", n->url, err,
             download_getHttpStatus());
-    s_fetch = CONSOLE_FETCH_FAILED;
+    n->fetch = CONSOLE_FETCH_FAILED;
     return;
   }
   ready_t *rd = malloc(sizeof *rd);
   if (rd == NULL) { /* no room to wait: renamed at once, as before */
     char tmp[DOWNLOAD_BUFFLINE_SIZE];
     download_getTmpPath(tmp);
-    if (!rename_into_place(tmp, s_dest)) {
-      s_fetch = CONSOLE_FETCH_FAILED;
+    if (!rename_into_place(tmp, n->dest)) {
+      n->fetch = CONSOLE_FETCH_FAILED;
       return;
     }
     download_stats_t st;
     download_getStats(&st);
-    DPRINTF("net: fetched %s, %lu bytes\n", s_dest, (unsigned long)st.bytes);
+    DPRINTF("net: fetched %s, %lu bytes\n", n->dest, (unsigned long)st.bytes);
     console_sync_wrote(st.bytes); /* the free space counted, timers left out */
-    s_fetch = CONSOLE_FETCH_DONE;
+    n->fetch = CONSOLE_FETCH_DONE;
     return;
   }
   download_getTmpPath(rd->tmp);
-  snprintf(rd->dest, sizeof rd->dest, "%s", s_dest);
+  snprintf(rd->dest, sizeof rd->dest, "%s", n->dest);
   download_getStats(&rd->st);
-  rd->started = s_started_us;
-  rd->sent = s_sent_us;
+  rd->started = n->started;
+  rd->sent = n->sent;
   rd->seen = seen;
   rd->closed = closed;
-  rd->gap = s_gap_us;
-  s_ready = rd;
-  s_fetch = CONSOLE_FETCH_READY;
+  rd->gap = n->gap;
+  n->ready = rd;
+  n->fetch = CONSOLE_FETCH_READY;
 }
 
-console_fetch_t console_net_complete(void) {
-  if (s_ready == NULL) return CONSOLE_FETCH_IDLE;
-  ready_t *rd = s_ready;
-  s_ready = NULL;
-  if (s_fetch == CONSOLE_FETCH_READY) s_fetch = CONSOLE_FETCH_IDLE;
+console_fetch_t console_net_complete(void) { return console_net_complete_on(0); }
+
+console_fetch_t console_net_complete_on(int slot) {
+  if (!use_slot(slot) || n->ready == NULL) return CONSOLE_FETCH_IDLE;
+  ready_t *rd = n->ready;
+  n->ready = NULL;
+  if (n->fetch == CONSOLE_FETCH_READY) n->fetch = CONSOLE_FETCH_IDLE;
   bool ok = rename_into_place(rd->tmp, rd->dest);
   uint32_t renamed = time_us_32();
   if (!ok) {
@@ -314,9 +331,16 @@ static bool s_led;
 static uint64_t s_led_from; /* when the download in flight started */
 volatile uint32_t consoleNetLedToggles; /* over SWD */
 
+static bool any_busy(void) {
+  for (int i = 0; i < DOWNLOAD_SLOTS; i++) {
+    if (s_slots[i].fetch == CONSOLE_FETCH_BUSY) return true;
+  }
+  return false;
+}
+
 static void update_led(void) {
   bool on = false;
-  if (s_fetch == CONSOLE_FETCH_BUSY) {
+  if (any_busy()) {
     if (s_led_from == 0) s_led_from = time_us_64();
     on = ((time_us_64() - s_led_from) / LED_HALF_PERIOD_US) % 2u == 0;
   } else {
@@ -346,11 +370,21 @@ void console_net_poll(void) {
   if (s_state == CONSOLE_NET_OFF) return;
   network_safePoll();
   if (s_state == CONSOLE_NET_JOINING) poll_join();
-  if (s_state == CONSOLE_NET_UP && s_fetch != CONSOLE_FETCH_BUSY) poll_link();
-  if (s_fetch == CONSOLE_FETCH_BUSY) {
-    download_setWriteBudget(write_budget());
+  if (s_state == CONSOLE_NET_UP && !any_busy()) poll_link();
+  /* The pass's write budget shared: the first download in turn writes
+   * first, the other gets what is left. */
+  uint32_t budget = any_busy() ? write_budget() : 0;
+  static int s_first;
+  for (int k = 0; k < DOWNLOAD_SLOTS; k++) {
+    int i = (s_first + k) % DOWNLOAD_SLOTS;
+    if (s_slots[i].fetch != CONSOLE_FETCH_BUSY || !use_slot(i)) continue;
+    uint32_t t0 = time_us_32();
+    download_setWriteBudget(budget);
     poll_fetch();
+    uint32_t used = time_us_32() - t0;
+    budget = used < budget ? budget - used : 0;
   }
+  s_first = (s_first + 1) % DOWNLOAD_SLOTS;
   update_led();
 }
 
@@ -367,60 +401,74 @@ const char *console_net_status(void) { return s_status; }
 
 bool console_net_fetch(const char *path, const char *dest, uint32_t size,
                        uint32_t crc) {
-  if (s_state != CONSOLE_NET_UP || s_host[0] == '\0' ||
-      s_fetch == CONSOLE_FETCH_BUSY) {
+  return console_net_fetch_on(0, path, dest, size, crc);
+}
+
+bool console_net_fetch_on(int slot, const char *path, const char *dest, uint32_t size,
+                          uint32_t crc) {
+  if (s_state != CONSOLE_NET_UP || s_host[0] == '\0' || !use_slot(slot) ||
+      n->fetch == CONSOLE_FETCH_BUSY) {
     return false;
   }
-  s_started_us = time_us_32();
-  s_gap_us = 0;
-  if (s_ended_us != 0 && s_started_us - s_ended_us < 1000000u) {
-    s_gap_us = s_started_us - s_ended_us;
-    consoleNetTimes.gapUs += s_gap_us;
+  n->started = time_us_32();
+  n->gap = 0;
+  if (s_ended_us != 0 && n->started - s_ended_us < 1000000u) {
+    n->gap = n->started - s_ended_us;
+    consoleNetTimes.gapUs += n->gap;
     consoleNetTimes.gaps++;
   }
   s_ended_us = 0;
-  snprintf(s_url, sizeof s_url, "%s/%s", s_host, path);
-  snprintf(s_dest, sizeof s_dest, "%s", dest);
-  download_setFilepath(s_url);
-  download_setDestination(s_dest);
+  snprintf(n->url, sizeof n->url, "%s/%s", s_host, path);
+  snprintf(n->dest, sizeof n->dest, "%s", dest);
+  download_setFilepath(n->url);
+  download_setDestination(n->dest);
   download_setExpected(size, crc);
-  DPRINTF("net: fetching %s\n", s_url);
+  DPRINTF("net: fetching %s\n", n->url);
   if (download_start() != DOWNLOAD_OK) {
-    DPRINTF("net: fetch did not start, %s (error %d)\n", s_url,
+    DPRINTF("net: fetch did not start, %s (error %d)\n", n->url,
             download_getError());
     download_finish();
-    s_fetch = CONSOLE_FETCH_FAILED;
+    n->fetch = CONSOLE_FETCH_FAILED;
     return true; /* its failure is reported as a result */
   }
-  s_sent_us = time_us_32();
-  s_fetch = CONSOLE_FETCH_BUSY;
+  n->sent = time_us_32();
+  n->fetch = CONSOLE_FETCH_BUSY;
   return true;
 }
 
-uint32_t console_net_bytes(void) {
-  if (s_fetch != CONSOLE_FETCH_BUSY) return 0;
+uint32_t console_net_bytes(void) { return console_net_bytes_on(0); }
+
+uint32_t console_net_bytes_on(int slot) {
+  if (!use_slot(slot) || n->fetch != CONSOLE_FETCH_BUSY) return 0;
   download_stats_t st;
   download_getStats(&st);
   return st.bytes;
 }
 
-void console_net_cancel(void) {
-  if (s_fetch == CONSOLE_FETCH_BUSY) download_cancel();
+void console_net_cancel(void) { console_net_cancel_on(0); }
+
+void console_net_cancel_on(int slot) {
+  if (use_slot(slot) && n->fetch == CONSOLE_FETCH_BUSY) download_cancel();
 }
 
 void console_net_stop(void) {
-  console_net_complete(); /* a ready file is whole: under its name before leaving */
-  if (s_fetch != CONSOLE_FETCH_BUSY) return;
-  download_cancel();
-  download_finish(); /* its file closed now: nothing polls after this */
-  s_fetch = CONSOLE_FETCH_FAILED;
-  DPRINTF("net: download stopped\n");
+  for (int i = 0; i < DOWNLOAD_SLOTS; i++) {
+    console_net_complete_on(i); /* a ready file is whole: under its name first */
+    if (!use_slot(i) || n->fetch != CONSOLE_FETCH_BUSY) continue;
+    download_cancel();
+    download_finish(); /* its file closed now: nothing polls after this */
+    n->fetch = CONSOLE_FETCH_FAILED;
+    DPRINTF("net: download stopped\n");
+  }
 }
 
-console_fetch_t console_net_fetch_result(void) {
-  console_fetch_t r = s_fetch;
+console_fetch_t console_net_fetch_result(void) { return console_net_fetch_result_on(0); }
+
+console_fetch_t console_net_fetch_result_on(int slot) {
+  if (!use_slot(slot)) return CONSOLE_FETCH_IDLE;
+  console_fetch_t r = n->fetch;
   if (r == CONSOLE_FETCH_DONE || r == CONSOLE_FETCH_FAILED) {
-    s_fetch = CONSOLE_FETCH_IDLE;
+    n->fetch = CONSOLE_FETCH_IDLE;
   }
   return r;
 }

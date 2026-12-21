@@ -78,6 +78,15 @@ console_fetch_t console_net_fetch_result(void);
  * or FAILED with the destination untouched. IDLE when none is ready. */
 console_fetch_t console_net_complete(void);
 
+/* Two files may be on their way at once (download.h's DOWNLOAD_SLOTS): the
+ * functions above act on slot 0, these on the slot given. */
+bool console_net_fetch_on(int slot, const char *path, const char *dest, uint32_t size,
+                          uint32_t crc);
+console_fetch_t console_net_fetch_result_on(int slot);
+console_fetch_t console_net_complete_on(int slot);
+void console_net_cancel_on(int slot);
+uint32_t console_net_bytes_on(int slot);
+
 /* Where a file's time goes, summed over the files fetched whole, in µs, read
  * over SWD (tools/dev/swd.py downloads, which knows this order) in release
  * builds too. The gap is from one file's end to the next one's start, only

@@ -52,6 +52,11 @@ static console_want_t s_wants[CONSOLE_WANTS_MAX];
 static int s_nwants;
 static console_want_t s_want; /* the one on its way */
 static bool s_dropped;        /* it was dropped: not a failure to remember */
+/* The second file at once (console_net's slot 1): a wanted file only, while
+ * the first slot fetches one. */
+static bool s_get1;
+static console_want_t s_want1;
+static bool s_dropped1;
 
 /* Files known to be on the card (so the card is not asked every frame),
  * and files that failed lately (so one never starves the rest). */
@@ -534,13 +539,52 @@ static bool fetch_want(const console_want_t *w) {
 
 /* The most wanted file the menu asked for this frame, not on the card and
  * not failed lately. */
+static bool on_its_way(const console_want_t *w, int slot) {
+  if (slot == 0) return s_get == GET_WANT && strcmp(s_want.path, w->path) == 0;
+  return s_get1 && strcmp(s_want1.path, w->path) == 0;
+}
+
 static bool serve_wants(uint32_t now) {
   for (int i = 0; i < s_nwants; i++) {
-    if (console_sync_have(&s_wants[i], !s_wants[i].absent) || failed_lately(&s_wants[i], now)) {
+    if (on_its_way(&s_wants[i], 1) || console_sync_have(&s_wants[i], !s_wants[i].absent) ||
+        failed_lately(&s_wants[i], now)) {
       continue;
     }
     return fetch_want(&s_wants[i]);
   }
+  return false;
+}
+
+/* The second slot's file: the most wanted one not on its way in the first. */
+static void serve_second(uint32_t now) {
+  for (int i = 0; i < s_nwants; i++) {
+    const console_want_t *w = &s_wants[i];
+    if (on_its_way(w, 0) || console_sync_have(w, !w->absent) || failed_lately(w, now)) continue;
+    char host[48], dest[CONSOLE_PATH_MAX];
+    snprintf(host, sizeof host, "console/%s", w->path);
+    path_of(w->path, dest);
+    if (console_net_fetch_on(1, host, dest, w->size, w->crc)) {
+      s_want1 = *w;
+      s_get1 = true;
+      s_dropped1 = false;
+    }
+    return;
+  }
+}
+
+/* The second slot's file ended: as finished() does for a wanted file. */
+static bool finished_second(uint32_t now, console_fetch_t r, console_arrival_t *out) {
+  s_get1 = false;
+  if (r == CONSOLE_FETCH_DONE) {
+    mark_present(s_want1.path);
+    uint32_t id = path_id(s_want1.path);
+    if (id) console_recency_touch(&s_recency, id);
+    out->letter = -1;
+    snprintf(out->path, sizeof out->path, "%s", s_want1.path);
+    return true;
+  }
+  if (!s_dropped1) mark_failed(&s_want1, now);
+  s_dropped1 = false;
   return false;
 }
 
@@ -659,6 +703,16 @@ bool console_sync_poll(uint32_t now, console_arrival_t *out) {
     }
   }
   if (s_get == GET_NONE) next_download(now);
+  /* The second slot: its file reported when this poll has not reported one
+   * already (one arrival a poll); a new one while the first fetches. */
+  if (s_get1 && !arrived) {
+    console_fetch_t r1 = console_net_fetch_result_on(1);
+    if (r1 == CONSOLE_FETCH_READY) r1 = console_net_complete_on(1);
+    if (r1 == CONSOLE_FETCH_DONE || r1 == CONSOLE_FETCH_FAILED) {
+      arrived = finished_second(now, r1, out);
+    }
+  }
+  if (!s_get1 && s_get == GET_WANT && console_net_state() == CONSOLE_NET_UP) serve_second(now);
   if (console_sync_low_space()) removal_step();
   if (s_recency_due || (s_recency.dirty && now - s_saved_at >= SAVE_EVERY_MS)) {
     save_recency(now);
@@ -681,9 +735,19 @@ void console_sync_drop(const char *prefix) {
     s_dropped = true;
     console_net_cancel();
   }
+  if (s_get1 && strncmp(s_want1.path, prefix, strlen(prefix)) == 0) {
+    DPRINTF("sync: dropping %s\n", s_want1.path);
+    s_dropped1 = true;
+    console_net_cancel_on(1);
+  }
 }
 
-const char *console_sync_fetching(void) { return s_get == GET_WANT ? s_want.path : ""; }
+const char *console_sync_fetching(void) { return console_sync_fetching_on(0); }
+
+const char *console_sync_fetching_on(int slot) {
+  if (slot == 0) return s_get == GET_WANT ? s_want.path : "";
+  return s_get1 ? s_want1.path : "";
+}
 
 bool console_sync_card_full(void) { return s_card_full; }
 

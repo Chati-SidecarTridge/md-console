@@ -109,6 +109,11 @@
 #define MEM_STATS 1
 #define MEMP_STATS 1
 #else
+/* lwIP's default keeps every statistic: a counter on every packet and 144 B
+ * of RAM no release build reads. */
+#ifndef LWIP_STATS
+#define LWIP_STATS 0
+#endif
 #define MEM_STATS 0
 #define MEMP_STATS 0
 #endif

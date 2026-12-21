@@ -73,6 +73,9 @@ bool console_sync_poll(uint32_t now_ms, console_arrival_t *out);
 /* The path of the wanted file on its way ("" when none), for a progress
  * bar that counts it as it arrives. */
 const char *console_sync_fetching(void);
+/* The same for each of the two files that may be on their way at once
+ * (slot 0 is console_sync_fetching()'s). */
+const char *console_sync_fetching_on(int slot);
 
 /* A line for the screen when the cache cannot follow the host (it publishes
  * a newer layout), NULL otherwise. */

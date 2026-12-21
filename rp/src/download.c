@@ -14,32 +14,53 @@
 #include "httphdr.h"
 #include "urlparse.h"
 
+// One download's state: DOWNLOAD_SLOTS of them, each on the heap from its
+// first download_use(), so two files can be on their way at once. Every
+// function acts on the one download_use() chose (d); an lwIP callback acts on
+// its own, its callback argument.
+typedef struct {
+  FIL file;
+  download_status_t downloadStatus;
+  download_err_t downloadError;
+  HTTPC_REQUEST_T request;
+  char filepath[DOWNLOAD_URL_SIZE];
+  char destination[DOWNLOAD_BUFFLINE_SIZE];  // "": the URL's name
+  bool filepathTooLong;
+  download_url_components_t components;
+  download_file_t fileUrl;
+  int httpStatus;
+  bool redirectPending;
+  bool retryPending;
+  bool settling;
+  bool transferDone;
+  int redirectHops;
+  int hopRetries;
+  char nextUrl[DOWNLOAD_URL_SIZE];     // the redirect target
+  char currentUrl[DOWNLOAD_URL_SIZE];  // the request in flight
+  char location[DOWNLOAD_URL_SIZE];    // off the 4 KB stack
+  absolute_time_t reissueAt;
+  struct pbuf * pending;
+  struct altcp_pcb * pendingConn;
+  uint8_t * writeChunk;  // on the heap only while a download runs
+  uint32_t writeBudgetUs;
+  uint32_t pieceUs;
+  uint32_t lastPieceAt;
+  uint32_t expectSize, expectCrc;
+  uint32_t fileBytes, fileCrc;
+  volatile bool cancelRequested;
+  download_stats_t stats;
+  int tmpSlot;   // tmp.download / tmp1.download (slot 0), tmp2 / tmp3 (slot 1)
+  bool failPending;
+  int index;     // its slot
+} dl_t;
+static dl_t *s_slots[DOWNLOAD_SLOTS];
+static dl_t *d;
 // Download
-static FIL file;
-static download_status_t downloadStatus = DOWNLOAD_STATUS_IDLE;
-static download_err_t downloadError = DOWNLOAD_OK;
-static HTTPC_REQUEST_T request = {0};
-static char filepath[DOWNLOAD_URL_SIZE] = {0};
-static char destination[DOWNLOAD_BUFFLINE_SIZE] = {0};  // "": the URL's name
-static bool filepathTooLong = false;
-static download_url_components_t components;
-static download_file_t fileUrl;
-static int httpStatus = 0;
 
 // A redirect or a retry is started from download_poll(), never from inside
 // an lwIP callback, which would reenter the stack.
-static bool redirectPending = false;
-static bool retryPending = false;
-static bool settling = false;
 // The response arrived whole; download_poll() declares the download
 // completed once the queued body is on the card, never before.
-static bool transferDone = false;
-static int redirectHops = 0;
-static int hopRetries = 0;
-static char nextUrl[DOWNLOAD_URL_SIZE] = {0};     // the redirect target
-static char currentUrl[DOWNLOAD_URL_SIZE] = {0};  // the request in flight
-static char location[DOWNLOAD_URL_SIZE] = {0};    // off the 4 KB stack
-static absolute_time_t reissueAt;
 
 // The body is queued by the receive callback and written by download_poll(),
 // in pieces of two sectors, as many per call as fit in the caller's budget
@@ -53,9 +74,6 @@ static absolute_time_t reissueAt;
 // whole, so every write starts on a sector boundary and FatFs never reads a
 // sector back to fill it.
 #define DOWNLOAD_WRITE_PIECE 1024
-static struct pbuf *pending = NULL;
-static struct altcp_pcb *pendingConn = NULL;
-static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
 // The time a download_poll() may spend writing pieces (download_setWriteBudget):
 // a piece starts only if its expected cost (the recent pieces': rises at
 // once, falls slowly) fits, and none at all when the budget is 0; but the
@@ -64,29 +82,39 @@ static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
 // A budget this large always writes a piece, however long the recent ones
 // took: the caller's fixed budget after a late frame.
 #define DOWNLOAD_WRITE_ONE_US 5000u
-static uint32_t writeBudgetUs = 5000;
-static uint32_t pieceUs = 4000;
-static uint32_t lastPieceAt;
 // What the file must be, checked before it is renamed into place (size 0:
 // not checked), and what this hop's file is so far: restarted with the file
 // on a redirect or a retry.
-static uint32_t expectSize = 0, expectCrc = 0;
-static uint32_t fileBytes = 0, fileCrc = 0;
 // download_cancel(): honoured by the callbacks, which abort the connection
 // as lwIP expects (altcp_abort, then ERR_ABRT), and by download_poll(); a
 // cancelled download is never retried or redirected.
-static volatile bool cancelRequested = false;
-static download_stats_t stats;
 
-// The temporary file a download writes to: tmp.download and tmp1.download
-// in turn, one download after the other, so a finished file can wait for its
-// rename (download_getTmpPath()) while the next one already writes.
-static int tmpSlot = 1;
+bool download_use(int slot) {
+  if (slot < 0 || slot >= DOWNLOAD_SLOTS) return false;
+  if (s_slots[slot] == NULL) {
+    dl_t *n = calloc(1, sizeof *n);
+    if (n == NULL) return false;
+    n->index = slot;
+    n->downloadStatus = DOWNLOAD_STATUS_IDLE;
+    n->downloadError = DOWNLOAD_OK;
+    n->writeBudgetUs = 5000;
+    n->pieceUs = 4000;
+    n->tmpSlot = 1;
+    s_slots[slot] = n;
+  }
+  d = s_slots[slot];
+  return true;
+}
+
+// The temporary file a download writes to: two names in turn, one download
+// after the other, so a finished file can wait for its rename
+// (download_getTmpPath()) while the next one already writes; each slot has
+// its own two (tmp.download and tmp1.download, tmp2 and tmp3).
 static void getTmpFilenamePath(char filename[DOWNLOAD_BUFFLINE_SIZE]) {
   snprintf(
       filename, DOWNLOAD_BUFFLINE_SIZE, "%s/tmp%s.download",
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER)->value,
-      tmpSlot ? "1" : "");
+      d->index == 0 ? (d->tmpSlot ? "1" : "") : (d->tmpSlot ? "3" : "2"));
 }
 
 void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]) {
@@ -97,69 +125,68 @@ void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]) {
 // never leaves a partial body, an error page or a redirect page behind.
 static void deleteTmpFile(void) {
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
-  f_close(&file);
+  f_close(&d->file);
   getTmpFilenamePath(filename);
   f_unlink(filename);
 }
 
 static void dropPending(void) {
-  if (pending != NULL) {
-    pbuf_free(pending);
-    pending = NULL;
+  if (d->pending != NULL) {
+    pbuf_free(d->pending);
+    d->pending = NULL;
   }
 }
 
 static void fail(download_err_t err) {
-  downloadError = err;
-  downloadStatus = DOWNLOAD_STATUS_FAILED;
+  d->downloadError = err;
+  d->downloadStatus = DOWNLOAD_STATUS_FAILED;
   dropPending();
   deleteTmpFile();
 }
 
 // The result callback runs from lwIP's poll, which may run while the frame
 // waits for the ST (fb_set_wait_hook): it leaves the card to download_poll().
-static bool failPending = false;
 static void failSoon(download_err_t err) {
-  downloadError = err;
-  failPending = true;
+  d->downloadError = err;
+  d->failPending = true;
 }
 
 // Write one piece of the queued body, and open the TCP window by as much
 // while the connection is still up (httpc frees it when the request ends).
 // False when there is no whole piece to write yet, or the write failed.
 static bool writePendingPiece(void) {
-  u16_t len = (pending->tot_len < DOWNLOAD_WRITE_PIECE) ? pending->tot_len
+  u16_t len = (d->pending->tot_len < DOWNLOAD_WRITE_PIECE) ? d->pending->tot_len
                                                         : DOWNLOAD_WRITE_PIECE;
-  if (len < DOWNLOAD_WRITE_PIECE && !request.complete) {
+  if (len < DOWNLOAD_WRITE_PIECE && !d->request.complete) {
     return false;  // the rest of the piece is still on its way
   }
-  pbuf_copy_partial(pending, writeChunk, len, 0);
+  pbuf_copy_partial(d->pending, d->writeChunk, len, 0);
   UINT written = 0;
   uint32_t t0 = time_us_32();
-  FRESULT res = f_write(&file, writeChunk, len, &written);
+  FRESULT res = f_write(&d->file, d->writeChunk, len, &written);
   uint32_t took = time_us_32() - t0;
-  pieceUs = took > pieceUs ? took : pieceUs - (pieceUs - took) / 8;
-  lastPieceAt = t0 + took;
-  stats.writeUs += took;
-  if (took > stats.longestWriteUs) stats.longestWriteUs = took;
-  stats.writes++;
-  stats.bytes += written;
-  fileBytes += written;
-  fileCrc = crc32_update(fileCrc, writeChunk, written);
-  pending = pbuf_free_header(pending, len);
+  d->pieceUs = took > d->pieceUs ? took : d->pieceUs - (d->pieceUs - took) / 8;
+  d->lastPieceAt = t0 + took;
+  d->stats.writeUs += took;
+  if (took > d->stats.longestWriteUs) d->stats.longestWriteUs = took;
+  d->stats.writes++;
+  d->stats.bytes += written;
+  d->fileBytes += written;
+  d->fileCrc = crc32_update(d->fileCrc, d->writeChunk, written);
+  d->pending = pbuf_free_header(d->pending, len);
   if (res != FR_OK || written != len) {
-    DPRINTF("Error writing to file: %i\n", res);
-    if (request.complete) {
+    DPRINTF("Error writing to d->file: %i\n", res);
+    if (d->request.complete) {
       fail(DOWNLOAD_TRANSFER_ERROR);
     } else {
       // The result callback, called from the abort, fails the download.
-      downloadError = DOWNLOAD_TRANSFER_ERROR;
-      altcp_abort(pendingConn);
+      d->downloadError = DOWNLOAD_TRANSFER_ERROR;
+      altcp_abort(d->pendingConn);
     }
     return false;
   }
-  if (!request.complete) {
-    altcp_recved(pendingConn, len);
+  if (!d->request.complete) {
+    altcp_recved(d->pendingConn, len);
   }
   return true;
 }
@@ -169,14 +196,14 @@ static bool writePendingPiece(void) {
 static void writePending(void) {
   uint32_t t0 = time_us_32();
   int written = 0;
-  while (pending != NULL) {
+  while (d->pending != NULL) {
     uint32_t now = time_us_32();
-    bool starved = now - lastPieceAt >= DOWNLOAD_WRITE_STARVE_US;
-    bool one = written == 0 && writeBudgetUs >= DOWNLOAD_WRITE_ONE_US;
-    if ((now - t0) + pieceUs > writeBudgetUs && !starved && !one) break;
+    bool starved = now - d->lastPieceAt >= DOWNLOAD_WRITE_STARVE_US;
+    bool one = written == 0 && d->writeBudgetUs >= DOWNLOAD_WRITE_ONE_US;
+    if ((now - t0) + d->pieceUs > d->writeBudgetUs && !starved && !one) break;
     if (!writePendingPiece()) break;
     written++;
-    if (!request.complete) {
+    if (!d->request.complete) {
       async_context_poll(cyw43_arch_async_context());
     }
   }
@@ -219,31 +246,30 @@ static void filenameFromUri(const char *uri, download_file_t *file) {
 // does not fit.
 static bool resolveRedirectUrl(const char *target, char *out, size_t outLen) {
   char hostPort[DOWNLOAD_HOSTNAME_SIZE + 8];
-  if (components.port != 0) {
-    snprintf(hostPort, sizeof(hostPort), "%s:%u", components.host,
-             components.port);
+  if (d->components.port != 0) {
+    snprintf(hostPort, sizeof(hostPort), "%s:%u", d->components.host,
+             d->components.port);
   } else {
-    snprintf(hostPort, sizeof(hostPort), "%s", components.host);
+    snprintf(hostPort, sizeof(hostPort), "%s", d->components.host);
   }
   int len;
   if (strstr(target, "://") != NULL) {
     len = snprintf(out, outLen, "%s", target);
   } else if (target[0] == '/') {
-    len = snprintf(out, outLen, "%s://%s%s", components.protocol, hostPort,
+    len = snprintf(out, outLen, "%s://%s%s", d->components.protocol, hostPort,
                    target);
   } else {
-    const char *lastSlash = strrchr(components.uri, '/');
-    int baseLen = lastSlash ? (int)(lastSlash - components.uri) + 1 : 0;
-    len = snprintf(out, outLen, "%s://%s%.*s%s", components.protocol, hostPort,
-                   baseLen, components.uri, target);
+    const char *lastSlash = strrchr(d->components.uri, '/');
+    int baseLen = lastSlash ? (int)(lastSlash - d->components.uri) + 1 : 0;
+    len = snprintf(out, outLen, "%s://%s%.*s%s", d->components.protocol, hostPort,
+                   baseLen, d->components.uri, target);
   }
   return len > 0 && (size_t)len < outLen;
 }
 
 // Queue the body for download_poll() to write. The body of a redirect is read
 // and dropped.
-static err_t httpClientReceiveFileFn(__unused void *arg, struct altcp_pcb *conn,
-                                     struct pbuf *ptr, err_t err) {
+static err_t receiveFile(struct altcp_pcb *conn, struct pbuf *ptr, err_t err) {
   // Check for null input or errors
   if (ptr == NULL) {
     DPRINTF("End of data or connection closed by the server.\n");
@@ -251,30 +277,30 @@ static err_t httpClientReceiveFileFn(__unused void *arg, struct altcp_pcb *conn,
   }
 
   if (err != ERR_OK) {
-    DPRINTF("Error receiving file: %i\n", err);
+    DPRINTF("Error receiving d->file: %i\n", err);
     pbuf_free(ptr);
     return ERR_VAL;  // Invalid input or error occurred
   }
 
-  if (cancelRequested) {
+  if (d->cancelRequested) {
     pbuf_free(ptr);
     altcp_abort(conn);
     return ERR_ABRT;
   }
 
-  if (redirectPending) {
+  if (d->redirectPending) {
     altcp_recved(conn, ptr->tot_len);
     pbuf_free(ptr);
     return ERR_OK;
   }
 
-  if (pending == NULL) {
-    pending = ptr;
+  if (d->pending == NULL) {
+    d->pending = ptr;
   } else {
-    pbuf_cat(pending, ptr);
+    pbuf_cat(d->pending, ptr);
   }
-  pendingConn = conn;
-  downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+  d->pendingConn = conn;
+  d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
   return ERR_OK;
 }
 
@@ -282,55 +308,52 @@ static err_t httpClientReceiveFileFn(__unused void *arg, struct altcp_pcb *conn,
 // target and lets the response finish and close normally: aborting it left
 // lwIP unable to open later connections, in Booster. Anything else is aborted
 // before its body.
-static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
-                                         __unused void *arg, struct pbuf *hdr,
-                                         u16_t hdrLen,
-                                         __unused u32_t contentLen) {
-  if (cancelRequested) {
+static err_t checkHeaders(struct pbuf *hdr, u16_t hdrLen) {
+  if (d->cancelRequested) {
     return ERR_ABRT;  // httpc aborts the connection
   }
   char *headerData = malloc(hdrLen + 1);
   if (headerData == NULL) {
-    downloadError = DOWNLOAD_TRANSFER_ERROR;
+    d->downloadError = DOWNLOAD_TRANSFER_ERROR;
     return ERR_MEM;  // Memory allocation failed
   }
   pbuf_copy_partial(hdr, headerData, hdrLen, 0);
   headerData[hdrLen] = '\0';  // Null-terminate the string
 
   // The status line comes first: "HTTP/1.x NNN ...".
-  httpStatus = 0;
+  d->httpStatus = 0;
   if (strncmp(headerData, "HTTP/", 5) == 0) {
     const char *statusStart = strchr(headerData, ' ');
     if (statusStart != NULL) {
-      httpStatus = atoi(statusStart + 1);
+      d->httpStatus = atoi(statusStart + 1);
     }
   }
-  DPRINTF("HTTP status %d\n", httpStatus);
+  DPRINTF("HTTP status %d\n", d->httpStatus);
 
-  if (httpStatus == 301 || httpStatus == 302 || httpStatus == 303 ||
-      httpStatus == 307 || httpStatus == 308) {
-    if (redirectHops >= DOWNLOAD_MAX_REDIRECTS) {
+  if (d->httpStatus == 301 || d->httpStatus == 302 || d->httpStatus == 303 ||
+      d->httpStatus == 307 || d->httpStatus == 308) {
+    if (d->redirectHops >= DOWNLOAD_MAX_REDIRECTS) {
       DPRINTF("More than %d redirects\n", DOWNLOAD_MAX_REDIRECTS);
-      downloadError = DOWNLOAD_TOOMANYREDIRECTS_ERROR;
-    } else if (httphdr_find(headerData, "Location:", location,
-                            sizeof(location)) &&
-               resolveRedirectUrl(location, nextUrl, sizeof(nextUrl))) {
-      DPRINTF("HTTP %d redirect to: %s\n", httpStatus, nextUrl);
-      redirectPending = true;
-      downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+      d->downloadError = DOWNLOAD_TOOMANYREDIRECTS_ERROR;
+    } else if (httphdr_find(headerData, "Location:", d->location,
+                            sizeof(d->location)) &&
+               resolveRedirectUrl(d->location, d->nextUrl, sizeof(d->nextUrl))) {
+      DPRINTF("HTTP %d redirect to: %s\n", d->httpStatus, d->nextUrl);
+      d->redirectPending = true;
+      d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
     } else {
       // Absent, empty, or longer than DOWNLOAD_URL_SIZE.
-      DPRINTF("HTTP %d without a usable Location\n", httpStatus);
-      downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
+      DPRINTF("HTTP %d without a usable Location\n", d->httpStatus);
+      d->downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
     }
     free(headerData);
-    return redirectPending ? ERR_OK : ERR_ABRT;
+    return d->redirectPending ? ERR_OK : ERR_ABRT;
   }
 
-  if (httpStatus < 200 || httpStatus >= 300) {
+  if (d->httpStatus < 200 || d->httpStatus >= 300) {
     free(headerData);
-    DPRINTF("HTTP status %d: aborting before the body\n", httpStatus);
-    downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
+    DPRINTF("HTTP status %d: aborting before the body\n", d->httpStatus);
+    d->downloadError = DOWNLOAD_HTTPSTATUS_ERROR;
     return ERR_ABRT;
   }
   // lwIP's client does not undo chunked framing, which would be written into
@@ -339,37 +362,36 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
   free(headerData);
   if (chunked) {
     DPRINTF("Chunked transfer refused\n");
-    downloadError = DOWNLOAD_CHUNKED_ERROR;
+    d->downloadError = DOWNLOAD_CHUNKED_ERROR;
     return ERR_ABRT;
   }
-  downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
-  stats.headersAt = time_us_32();
+  d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+  d->stats.headersAt = time_us_32();
   return ERR_OK;  // Header check passed
 }
 
-static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
-                                       u32_t rxContentLen, u32_t srvRes,
-                                       err_t err) {
-  HTTPC_REQUEST_T *req = (HTTPC_REQUEST_T *)arg;
+static void resultComplete(httpc_result_t httpcResult, u32_t rxContentLen,
+                           u32_t srvRes, err_t err) {
+  HTTPC_REQUEST_T *req = &d->request;
   DPRINTF("Request complete: result %d len %u server_response %u err %d\n",
           httpcResult, rxContentLen, srvRes, err);
   req->complete = true;
 
   // Followed by download_poll(), with the status held at in progress.
-  if (redirectPending) {
+  if (d->redirectPending) {
     return;
   }
   // A failure the callbacks already named: a status, a write, the redirects.
-  if (downloadError != DOWNLOAD_OK) {
-    failSoon(downloadError);
+  if (d->downloadError != DOWNLOAD_OK) {
+    failSoon(d->downloadError);
     return;
   }
   // httpcResult first: a timeout arrives with err == ERR_OK and srvRes == 0.
   if (httpcResult != HTTPC_RESULT_OK) {
-    if (hopRetries < DOWNLOAD_MAX_HOP_RETRIES) {
+    if (d->hopRetries < DOWNLOAD_MAX_HOP_RETRIES) {
       dropPending();  // the retry starts the file again
-      retryPending = true;
-      downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+      d->retryPending = true;
+      d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
       return;
     }
     failSoon(httpcResult == HTTPC_RESULT_ERR_TIMEOUT ? DOWNLOAD_TIMEOUT_ERROR
@@ -377,21 +399,52 @@ static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
     return;
   }
   if (srvRes < 200 || srvRes >= 300) {
-    httpStatus = (int)srvRes;
+    d->httpStatus = (int)srvRes;
     failSoon(DOWNLOAD_HTTPSTATUS_ERROR);
     return;
   }
-  transferDone = true;
-  stats.doneAt = time_us_32();
-  downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+  d->transferDone = true;
+  d->stats.doneAt = time_us_32();
+  d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
 }
 
 // Start one request: the first, a redirect's target or a retry. The file is
 // opened afresh each time, so it only ever holds the final response.
+// lwIP's callbacks, for whichever download their argument is: they may run
+// from another download's poll, or while the frame waits.
+static err_t httpClientReceiveFileFn(void *arg, struct altcp_pcb *conn,
+                                     struct pbuf *ptr, err_t err) {
+  dl_t *was = d;
+  d = arg;
+  err_t r = receiveFile(conn, ptr, err);
+  d = was;
+  return r;
+}
+
+static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
+                                         void *arg, struct pbuf *hdr,
+                                         u16_t hdrLen,
+                                         __unused u32_t contentLen) {
+  dl_t *was = d;
+  d = arg;
+  err_t r = checkHeaders(hdr, hdrLen);
+  d = was;
+  return r;
+}
+
+static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
+                                       u32_t rxContentLen, u32_t srvRes,
+                                       err_t err) {
+  dl_t *was = d;
+  d = arg;
+  resultComplete(httpcResult, rxContentLen, srvRes, err);
+  d = was;
+}
+
 static download_err_t issue(const char *url) {
-  fileBytes = 0;  // the file starts again with this request
-  fileCrc = 0;
-  download_err_t err = parseUrl(url, &components);
+  d->fileBytes = 0;  // the file starts again with this request
+  d->fileCrc = 0;
+  download_err_t err = parseUrl(url, &d->components);
   if (err != DOWNLOAD_OK) {
     DPRINTF("Cannot use the URL: %i\n", err);
     return err;
@@ -399,9 +452,9 @@ static download_err_t issue(const char *url) {
 
   // The scheme picks the transport, per URL. A build without HTTPS refuses
   // https:// instead of fetching the same path over plain HTTP.
-  int https = httpc_scheme_is_https(components.protocol);
+  int https = httpc_scheme_is_https(d->components.protocol);
   if (https < 0) {
-    DPRINTF("Unsupported scheme: %s\n", components.protocol);
+    DPRINTF("Unsupported scheme: %s\n", d->components.protocol);
     return DOWNLOAD_UNSUPPORTEDSCHEME_ERROR;
   }
 #if APP_DOWNLOAD_HTTPS == 1
@@ -423,66 +476,66 @@ static download_err_t issue(const char *url) {
   // file
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(filename);
-  DPRINTF("Downloading to file: %s\n", filename);
+  DPRINTF("Downloading to d->file: %s\n", filename);
   FRESULT res;
 
   // Close any previously open handle
-  DPRINTF("Closing any previously open file\n");
-  f_close(&file);
+  DPRINTF("Closing any previously open d->file\n");
+  f_close(&d->file);
 
   // Open file for writing or create if it doesn't exist; a read-only one
   // left behind is made writable first (a lookup on the card, so only then).
-  res = f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);
+  res = f_open(&d->file, filename, FA_WRITE | FA_CREATE_ALWAYS);
   if (res == FR_DENIED) {
     DPRINTF("Clearing the read-only attribute\n");
     f_chmod(filename, 0, AM_RDO);
-    res = f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);
+    res = f_open(&d->file, filename, FA_WRITE | FA_CREATE_ALWAYS);
   }
   if (res == FR_LOCKED) {
     DPRINTF("File is locked. Attempting to resolve...\n");
 
     // Try to remove the file and create it again
-    DPRINTF("Removing file and creating again\n");
+    DPRINTF("Removing d->file and creating again\n");
     res = f_unlink(filename);
     if (res == FR_OK || res == FR_NO_FILE) {
       DPRINTF("File removed. Creating again\n");
-      res = f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);
+      res = f_open(&d->file, filename, FA_WRITE | FA_CREATE_ALWAYS);
     }
   }
 
   if (res != FR_OK) {
-    DPRINTF("Error opening file %s: %i\n", filename, res);
+    DPRINTF("Error opening d->file %s: %i\n", filename, res);
     return DOWNLOAD_CANNOTOPENFILE_ERROR;
   }
 
-  if (url != currentUrl) {
-    snprintf(currentUrl, sizeof(currentUrl), "%s", url);
+  if (url != d->currentUrl) {
+    snprintf(d->currentUrl, sizeof(d->currentUrl), "%s", url);
   }
-  httpStatus = 0;
-  transferDone = false;
-  if (downloadStatus != DOWNLOAD_STATUS_IN_PROGRESS) {
-    downloadStatus = DOWNLOAD_STATUS_STARTED;
+  d->httpStatus = 0;
+  d->transferDone = false;
+  if (d->downloadStatus != DOWNLOAD_STATUS_IN_PROGRESS) {
+    d->downloadStatus = DOWNLOAD_STATUS_STARTED;
   }
 
-  request.url = components.uri;
-  request.hostname = components.host;
-  request.port = components.port;  // 0 lets httpc pick the scheme's default
-  DPRINTF("HOST: %s. PORT: %u. URI: %s\n", components.host, components.port,
-          components.uri);
-  request.headers_fn = httpClientHeaderCheckSizeFn;
-  request.recv_fn = httpClientReceiveFileFn;
-  request.result_fn = httpClientResultCompleteFn;
-  request.callback_arg = &request;
+  d->request.url = d->components.uri;
+  d->request.hostname = d->components.host;
+  d->request.port = d->components.port;  // 0 lets httpc pick the scheme's default
+  DPRINTF("HOST: %s. PORT: %u. URI: %s\n", d->components.host, d->components.port,
+          d->components.uri);
+  d->request.headers_fn = httpClientHeaderCheckSizeFn;
+  d->request.recv_fn = httpClientReceiveFileFn;
+  d->request.result_fn = httpClientResultCompleteFn;
+  d->request.callback_arg = d;
 #if APP_DOWNLOAD_HTTPS == 1
-  request.tls_config = tlsConfig;
+  d->request.tls_config = tlsConfig;
 #endif
   DPRINTF("Download with %s\n", https ? "HTTPS" : "HTTP");
-  int result = http_client_request_async(cyw43_arch_async_context(), &request);
+  int result = http_client_request_async(cyw43_arch_async_context(), &d->request);
   if (result != 0) {
     DPRINTF("Error initializing the download: %i\n", result);
-    res = f_close(&file);
+    res = f_close(&d->file);
     if (res != FR_OK) {
-      DPRINTF("Error closing file %s: %i\n", filename, res);
+      DPRINTF("Error closing d->file %s: %i\n", filename, res);
     }
     return DOWNLOAD_CANNOTSTARTDOWNLOAD_ERROR;
   }
@@ -490,105 +543,105 @@ static download_err_t issue(const char *url) {
 }
 
 download_err_t download_start() {
-  tmpSlot ^= 1;  // the other name: the last file may still wait for its rename
-  cancelRequested = false;
-  failPending = false;
+  d->tmpSlot ^= 1;  // the other name: the last file may still wait for its rename
+  d->cancelRequested = false;
+  d->failPending = false;
   // Download the file at the URL set with download_setFilepath() to the app
   // folder, through tmp.download. It is saved under the name at the end of
   // that URL, whatever redirects it goes through.
-  redirectPending = false;
-  retryPending = false;
-  settling = false;
-  transferDone = false;
-  downloadStatus = DOWNLOAD_STATUS_STARTED;
-  redirectHops = 0;
-  hopRetries = 0;
-  httpStatus = 0;
-  memset(&fileUrl, 0, sizeof(fileUrl));
+  d->redirectPending = false;
+  d->retryPending = false;
+  d->settling = false;
+  d->transferDone = false;
+  d->downloadStatus = DOWNLOAD_STATUS_STARTED;
+  d->redirectHops = 0;
+  d->hopRetries = 0;
+  d->httpStatus = 0;
+  memset(&d->fileUrl, 0, sizeof(d->fileUrl));
   dropPending();
-  download_err_t err = filepathTooLong ? DOWNLOAD_URLTOOLONG_ERROR
-                                       : parseUrl(filepath, &components);
-  memset(&stats, 0, sizeof(stats));
-  stats.startUs = time_us_32();
-  if (err == DOWNLOAD_OK && writeChunk == NULL) {
-    writeChunk = malloc(DOWNLOAD_WRITE_PIECE);
-    if (writeChunk == NULL) {
+  download_err_t err = d->filepathTooLong ? DOWNLOAD_URLTOOLONG_ERROR
+                                       : parseUrl(d->filepath, &d->components);
+  memset(&d->stats, 0, sizeof(d->stats));
+  d->stats.startUs = time_us_32();
+  if (err == DOWNLOAD_OK && d->writeChunk == NULL) {
+    d->writeChunk = malloc(DOWNLOAD_WRITE_PIECE);
+    if (d->writeChunk == NULL) {
       err = DOWNLOAD_TRANSFER_ERROR;
     }
   }
   if (err == DOWNLOAD_OK) {
-    filenameFromUri(components.uri, &fileUrl);
-    err = issue(filepath);
+    filenameFromUri(d->components.uri, &d->fileUrl);
+    err = issue(d->filepath);
   }
-  downloadError = err;
+  d->downloadError = err;
   if (err != DOWNLOAD_OK) {
-    downloadStatus = DOWNLOAD_STATUS_FAILED;
+    d->downloadStatus = DOWNLOAD_STATUS_FAILED;
   }
   return err;
 }
 
 download_poll_t download_poll() {
-  if (pending != NULL && !cancelRequested && !failPending) {
+  if (d->pending != NULL && !d->cancelRequested && !d->failPending) {
     writePending();
   }
-  if (!request.complete) {
+  if (!d->request.complete) {
     // Never wait here: the caller's loop also answers the ST. Waiting up to
     // 100 ms per call for network work made the ST's commands wait as long
     // (measured on an ST: 153 ms per small command and 2 of 100 given up
     // during a download, against 2.1 ms without one).
     async_context_poll(cyw43_arch_async_context());
-    if (!request.complete) {
+    if (!d->request.complete) {
       return DOWNLOAD_POLL_CONTINUE;
     }
     // The request ended in that poll: its last piece goes now, not a pass
     // later (a frame, for a file that fits one piece).
-    if (pending != NULL && !cancelRequested && !failPending) {
+    if (d->pending != NULL && !d->cancelRequested && !d->failPending) {
       writePending();
     }
   }
-  if (failPending) {
-    failPending = false;
-    fail(downloadError);
+  if (d->failPending) {
+    d->failPending = false;
+    fail(d->downloadError);
     return DOWNLOAD_POLL_ERROR;
   }
-  if (cancelRequested && downloadStatus != DOWNLOAD_STATUS_FAILED) {
+  if (d->cancelRequested && d->downloadStatus != DOWNLOAD_STATUS_FAILED) {
     fail(DOWNLOAD_FORCEDABORT_ERROR);  // whatever arrived goes with the file
     return DOWNLOAD_POLL_ERROR;
   }
-  if (pending != NULL) {
+  if (d->pending != NULL) {
     return DOWNLOAD_POLL_CONTINUE;  // what arrived before the close
   }
-  if ((redirectPending || retryPending) && cancelRequested) {
-    redirectPending = retryPending = false;
+  if ((d->redirectPending || d->retryPending) && d->cancelRequested) {
+    d->redirectPending = d->retryPending = false;
     fail(DOWNLOAD_FORCEDABORT_ERROR);
     return DOWNLOAD_POLL_ERROR;
   }
-  if (redirectPending || retryPending) {
-    if (!settling) {
+  if (d->redirectPending || d->retryPending) {
+    if (!d->settling) {
       // The request just closed: wait before opening the next connection.
-      settling = true;
-      downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
-      reissueAt = make_timeout_time_ms(DOWNLOAD_SETTLE_MS);
+      d->settling = true;
+      d->downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+      d->reissueAt = make_timeout_time_ms(DOWNLOAD_SETTLE_MS);
     }
-    if (absolute_time_diff_us(get_absolute_time(), reissueAt) > 0) {
+    if (absolute_time_diff_us(get_absolute_time(), d->reissueAt) > 0) {
       async_context_poll(cyw43_arch_async_context());
       return DOWNLOAD_POLL_CONTINUE;
     }
-    const char *url = currentUrl;
-    if (redirectPending) {
-      redirectHops++;
-      hopRetries = 0;
-      url = nextUrl;
-      DPRINTF("Following redirect %d/%d\n", redirectHops,
+    const char *url = d->currentUrl;
+    if (d->redirectPending) {
+      d->redirectHops++;
+      d->hopRetries = 0;
+      url = d->nextUrl;
+      DPRINTF("Following redirect %d/%d\n", d->redirectHops,
               DOWNLOAD_MAX_REDIRECTS);
     } else {
-      hopRetries++;
-      DPRINTF("Retrying, attempt %d/%d\n", hopRetries,
+      d->hopRetries++;
+      DPRINTF("Retrying, attempt %d/%d\n", d->hopRetries,
               DOWNLOAD_MAX_HOP_RETRIES);
     }
-    redirectPending = false;
-    retryPending = false;
-    settling = false;
+    d->redirectPending = false;
+    d->retryPending = false;
+    d->settling = false;
     download_err_t err = issue(url);
     if (err != DOWNLOAD_OK) {
       fail(err);
@@ -596,37 +649,37 @@ download_poll_t download_poll() {
     }
     return DOWNLOAD_POLL_CONTINUE;
   }
-  if (downloadStatus == DOWNLOAD_STATUS_FAILED || !transferDone) {
+  if (d->downloadStatus == DOWNLOAD_STATUS_FAILED || !d->transferDone) {
     return DOWNLOAD_POLL_ERROR;
   }
-  downloadStatus = DOWNLOAD_STATUS_COMPLETED;
+  d->downloadStatus = DOWNLOAD_STATUS_COMPLETED;
   return DOWNLOAD_POLL_COMPLETED;
 }
 
 download_err_t download_finish() {
-  free(writeChunk);
-  writeChunk = NULL;
+  free(d->writeChunk);
+  d->writeChunk = NULL;
   dropPending();
-  if (downloadStatus != DOWNLOAD_STATUS_COMPLETED) {
+  if (d->downloadStatus != DOWNLOAD_STATUS_COMPLETED) {
     // The failure already closed and deleted the temporary file.
-    f_close(&file);
-    DPRINTF("Error downloading: %i\n", downloadError);
-    return (downloadError != DOWNLOAD_OK) ? downloadError
+    f_close(&d->file);
+    DPRINTF("Error downloading: %i\n", d->downloadError);
+    return (d->downloadError != DOWNLOAD_OK) ? d->downloadError
                                           : DOWNLOAD_FORCEDABORT_ERROR;
   }
 
   // Close the file
-  int res = f_close(&file);
+  int res = f_close(&d->file);
   if (res != FR_OK) {
-    DPRINTF("Error closing tmp file: %i\n", res);
+    DPRINTF("Error closing tmp d->file: %i\n", res);
     return DOWNLOAD_CANNOTCLOSEFILE_ERROR;
   }
-  if (expectSize != 0 && (fileBytes != expectSize || fileCrc != expectCrc)) {
+  if (d->expectSize != 0 && (d->fileBytes != d->expectSize || d->fileCrc != d->expectCrc)) {
     DPRINTF("Download is %lu bytes, CRC-32 %08lX: expected %lu, %08lX\n",
-            (unsigned long)fileBytes, (unsigned long)fileCrc,
-            (unsigned long)expectSize, (unsigned long)expectCrc);
+            (unsigned long)d->fileBytes, (unsigned long)d->fileCrc,
+            (unsigned long)d->expectSize, (unsigned long)d->expectCrc);
     deleteTmpFile();
-    downloadError = DOWNLOAD_CHECK_ERROR;
+    d->downloadError = DOWNLOAD_CHECK_ERROR;
     return DOWNLOAD_CHECK_ERROR;
   }
   DPRINTF("File downloaded\n");
@@ -635,31 +688,31 @@ download_err_t download_finish() {
 }
 
 void download_cancel(void) {
-  if (downloadStatus == DOWNLOAD_STATUS_STARTED ||
-      downloadStatus == DOWNLOAD_STATUS_IN_PROGRESS) {
-    cancelRequested = true;
-    downloadError = DOWNLOAD_FORCEDABORT_ERROR;
+  if (d->downloadStatus == DOWNLOAD_STATUS_STARTED ||
+      d->downloadStatus == DOWNLOAD_STATUS_IN_PROGRESS) {
+    d->cancelRequested = true;
+    d->downloadError = DOWNLOAD_FORCEDABORT_ERROR;
   }
 }
 
 void download_setExpected(uint32_t size, uint32_t crc) {
-  expectSize = size;
-  expectCrc = crc;
+  d->expectSize = size;
+  d->expectCrc = crc;
 }
 
 download_err_t download_confirm() {
   // The caller's destination, or the URL's name in the app folder.
   char fname[DOWNLOAD_BUFFLINE_SIZE] = {0};
-  if (destination[0] != '\0') {
-    snprintf(fname, sizeof(fname), "%s", destination);
+  if (d->destination[0] != '\0') {
+    snprintf(fname, sizeof(fname), "%s", d->destination);
   } else {
     snprintf(
         fname, sizeof(fname), "%s/%s",
         settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER)->value,
-        fileUrl.filename);
+        d->fileUrl.filename);
   }
 
-  DPRINTF("Writing file %s\n", fname);
+  DPRINTF("Writing d->file %s\n", fname);
 
   char tmpFname[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(tmpFname);
@@ -672,43 +725,43 @@ download_err_t download_confirm() {
     res = f_rename(tmpFname, fname);
   }
   if (res != FR_OK) {
-    DPRINTF("Error renaming file: %i\n", res);
+    DPRINTF("Error renaming d->file: %i\n", res);
     return DOWNLOAD_CANNOTRENAMEFILE_ERROR;
   }
-  DPRINTF("Written file %s\n", fname);
+  DPRINTF("Written d->file %s\n", fname);
   return DOWNLOAD_OK;
 }
 
-download_status_t download_getStatus() { return downloadStatus; }
+download_status_t download_getStatus() { return d->downloadStatus; }
 
-void download_setStatus(download_status_t status) { downloadStatus = status; }
+void download_setStatus(download_status_t status) { d->downloadStatus = status; }
 
-const char *download_getFilepath() { return filepath; }
+const char *download_getFilepath() { return d->filepath; }
 
 void download_setFilepath(const char *path) {
   // A URL that does not fit is refused by download_start(), never cut short.
-  filepathTooLong = strlen(path) >= sizeof(filepath);
-  strncpy(filepath, path, sizeof(filepath) - 1);
-  filepath[sizeof(filepath) - 1] = '\0';
+  d->filepathTooLong = strlen(path) >= sizeof(d->filepath);
+  strncpy(d->filepath, path, sizeof(d->filepath) - 1);
+  d->filepath[sizeof(d->filepath) - 1] = '\0';
 }
 
-void download_setWriteBudget(uint32_t us) { writeBudgetUs = us; }
+void download_setWriteBudget(uint32_t us) { d->writeBudgetUs = us; }
 
 void download_getStats(download_stats_t *out) {
-  *out = stats;
-  out->elapsedUs = time_us_32() - stats.startUs;
+  *out = d->stats;
+  out->elapsedUs = time_us_32() - d->stats.startUs;
 }
 
 void download_setDestination(const char *path) {
-  snprintf(destination, sizeof(destination), "%s", path ? path : "");
+  snprintf(d->destination, sizeof(d->destination), "%s", path ? path : "");
 }
 
 const download_url_components_t *download_getUrlComponents() {
-  return &components;
+  return &d->components;
 }
 
-const char *download_getFilename() { return fileUrl.filename; }
+const char *download_getFilename() { return d->fileUrl.filename; }
 
-download_err_t download_getError() { return downloadError; }
+download_err_t download_getError() { return d->downloadError; }
 
-int download_getHttpStatus() { return httpStatus; }
+int download_getHttpStatus() { return d->httpStatus; }

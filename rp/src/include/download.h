@@ -22,6 +22,10 @@
 #include "network.h"
 #include "urlparse.h"
 
+// Downloads that can be on their way at once, each its own state
+// (download_use()).
+#define DOWNLOAD_SLOTS 2
+
 #define DOWNLOAD_BUFFLINE_SIZE 256
 #define DOWNLOAD_FILENAME_SIZE 64
 #define DOWNLOAD_HOSTNAME_SIZE 128
@@ -153,6 +157,13 @@ download_err_t download_confirm(void);
  * other one.
  */
 void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]);
+
+/**
+ * @brief Chooses the download the other calls act on, 0 to DOWNLOAD_SLOTS - 1;
+ * its state is taken from the heap the first time. False when the slot is
+ * out of range or there is no room. Call download_use(0) before any other.
+ */
+bool download_use(int slot);
 
 /**
  * @brief Retrieves the current status of the download process.

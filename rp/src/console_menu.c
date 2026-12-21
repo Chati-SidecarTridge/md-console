@@ -1266,7 +1266,6 @@ static void draw_action_bar(uint32_t now) {
     /* The bytes on the card, the disk on its way as it arrives. */
     uint64_t total = 0, have = 0;
     unsigned disk = 1, disks = s_set_loaded ? s_set.disks : (s_shown.disks ? s_shown.disks : 1);
-    const char *fetching = console_sync_fetching();
     for (int i = 0; s_set_loaded && i < s_set.disks; i++) {
       char rel[CONSOLE_WANT_PATH];
       disk_path(rel, i);
@@ -1274,8 +1273,10 @@ static void draw_action_bar(uint32_t now) {
       if (s_disk_here[i]) {
         have += s_set.disk[i].size;
         if (disk == (unsigned)i + 1) disk++;
-      } else if (strcmp(fetching, rel) == 0) {
-        have += console_net_bytes();
+      } else if (strcmp(console_sync_fetching_on(0), rel) == 0) {
+        have += console_net_bytes_on(0);
+      } else if (strcmp(console_sync_fetching_on(1), rel) == 0) {
+        have += console_net_bytes_on(1);
       }
     }
     end = x0 + (total ? (int)((uint64_t)w * have / total) : 0);
@@ -1804,7 +1805,7 @@ static struct {
  * or fail, so the next one is known when a download ends and its request can
  * go out before the last file's rename (console_sync's finish_ready()). On
  * the heap, taken once: the debug build has no static room for it. */
-#define BG_QUEUE 2
+#define BG_QUEUE 4
 static console_want_t *s_bg_queue;
 
 /* The walk starts over (a new list, a new catalogue): from the letter in view. */
@@ -2082,13 +2083,16 @@ static void __attribute__((noinline)) hand_wants(uint32_t now) {
   consoleFrameTimes.aheadUs += t1 - t0;
   consoleFrameTimes.searchUs += t2 - t1;
   consoleFrameTimes.listUs += t3 - t2;
-  /* One download at a time: a file fetched ahead (or a tune) gives way to
-   * one the screen shows and lacks, and is wanted again after it. */
-  const char *busy = console_sync_fetching();
-  if (busy[0] && s_nscreen > 0) {
+  /* A file fetched ahead (or a tune) gives way to one the screen shows and
+   * lacks and that is not on its way in the other download, and is wanted
+   * again after it. */
+  for (int s = 0; s < 2 && s_nscreen > 0; s++) {
+    const char *busy = console_sync_fetching_on(s);
+    if (!busy[0]) continue;
     bool for_screen = false, lacking = false;
     for (int i = 0; i < s_nscreen; i++) {
       if (strcmp(w[i].path, busy) == 0) for_screen = true;
+      if (strcmp(w[i].path, console_sync_fetching_on(1 - s)) == 0) continue;
       if (!console_sync_have(&w[i], false) && !console_sync_failed(w[i].path, now)) lacking = true;
     }
     if (!for_screen && lacking) console_sync_drop(busy);
