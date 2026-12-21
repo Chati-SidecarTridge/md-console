@@ -120,6 +120,7 @@ python3 tools/dev/swd.py build-id                                # which build i
 python3 tools/dev/swd.py counters --watch 2                      # frames, blits, overruns, per second
 python3 tools/dev/swd.py downloads --watch 10                    # where a downloaded file's time goes
 python3 tools/dev/swd.py frames --watch 10                       # where the main loop's time goes
+python3 tools/dev/swd.py card --watch 10                         # the card's reads and writes a second
 python3 tools/dev/swd.py ikbd-log ikbd.txt --seconds 60          # record the IKBD stream (debug)
 python3 tools/dev/swd.py heap --watch 5 --csv tools/dev/logs/heap.csv
 python3 tools/dev/swd.py shared                                  # the window's shared block
@@ -144,7 +145,10 @@ python3 tools/dev/swd.py resume                                  # release cores
 prints the main loop's passes a second and their time per pass: the menu (what to fetch, split
 into the plan ahead, the search index's build and the list with the background walk; the cache's
 poll; the publish, its wait for the ST included; the rest, mostly drawing), the network and the
-sound, and since boot the longest pass.
+sound, and since boot the longest pass; then how many passes took over 20, 40, 60, 100 and 200 ms.
+
+`card` reads `sdcardTraffic` (`sdcard.c`): FatFs's sector reads and writes, their sectors and
+time, per second with `--watch`.
 
 `downloads` reads md-console's `consoleNetTimes` (`console_net.h`), release builds included, and
 prints its sums per file: the fetch's start (the file opened, the request sent), the wait for

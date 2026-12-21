@@ -330,6 +330,9 @@ set_source_files_properties(floppy.c chandler.c console_floppy.c PROPERTIES
 # .uf2 (byte-identical either way), and the SWD tools find the cartridge
 # window, the build ID and the counters by symbol.
 target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--gc-sections")
+# FatFs's sector reads and writes go through sdcard.c's counters
+# (sdcardTraffic), so fatfs-sdk stays untouched.
+target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=disk_read" "-Wl,--wrap=disk_write")
 
 # build_id.h and build_id.c (RELEASE_BUILD_ID and the release_build_id symbol,
 # the git commit) are regenerated on every build; see build_id.cmake. They are

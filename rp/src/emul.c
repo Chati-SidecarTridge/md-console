@@ -203,6 +203,8 @@ void emul_start() {
     uint32_t pass = t4 - t0;
     consoleFrameTimes.loopUs += pass;
     if (pass > consoleFrameTimes.longestUs) consoleFrameTimes.longestUs = pass;
+    static const uint32_t k_slow_us[5] = {20000, 40000, 60000, 100000, 200000};
+    for (int i = 0; i < 5 && pass > k_slow_us[i]; i++) consoleFrameTimes.slow[i]++;
     consoleFrameTimes.passes++;
   }
 }

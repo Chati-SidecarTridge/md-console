@@ -1029,7 +1029,8 @@ def cmd_downloads(args: argparse.Namespace) -> int:
 
 FRAME_FIELDS = ("passes", "loopUs", "menuUs", "wantsUs", "walkUs", "syncUs",
                 "publishUs", "netUs", "soundUs", "longestUs", "aheadUs",
-                "searchUs", "listUs")
+                "searchUs", "listUs", "over20", "over40", "over60", "over100",
+                "over200")
 
 
 def frames_summary(v: dict[str, int], seconds: float | None) -> str:
@@ -1051,7 +1052,9 @@ def frames_summary(v: dict[str, int], seconds: float | None) -> str:
             f"{ms('wantsUs') - ms('aheadUs') - ms('searchUs') - ms('listUs'):.1f}; "
             f"sync {ms('syncUs'):.1f}; publish {ms('publishUs'):.1f}; "
             f"rest {rest:.1f}), net {ms('netUs'):.1f}, sound {ms('soundUs'):.1f}, "
-            f"other {ms('loopUs') - ms('menuUs') - ms('netUs') - ms('soundUs'):.1f} ms")
+            f"other {ms('loopUs') - ms('menuUs') - ms('netUs') - ms('soundUs'):.1f} ms"
+            f"; passes over 20/40/60/100/200 ms: {v['over20']}/{v['over40']}/"
+            f"{v['over60']}/{v['over100']}/{v['over200']}")
     return line
 
 
@@ -1080,6 +1083,52 @@ def cmd_frames(args: argparse.Namespace) -> int:
                 prev = {f: 0 for f in FRAME_FIELDS}
             span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in FRAME_FIELDS}
             print(time.strftime("%H:%M:%S ") + frames_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+CARD_FIELDS = ("reads", "readSectors", "readUs", "writes", "writeSectors",
+               "writeUs")
+
+
+def card_summary(v: dict[str, int], seconds: float | None) -> str:
+    """A span of sdcardTraffic: FatFs's reads and writes, their sectors and
+    time, per second over a span."""
+    per = f" a second" if seconds else ""
+    k = seconds or 1
+    def part(op: str) -> str:
+        n, sec, us = v[op + "s"], v[op + "Sectors"], v[op + "Us"]
+        each = f", {us / n / 1000:.2f} ms each, {us / sec:.0f} us a sector" if n else ""
+        return (f"{op}s {n / k:.0f}{per} ({sec / k:.0f} sectors, "
+                f"{us / k / 1000:.0f} ms{each})")
+    return part("read") + "; " + part("write")
+
+
+def cmd_card(args: argparse.Namespace) -> int:
+    """The card's traffic (sdcardTraffic): since boot, or with --watch per
+    second over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "sdcardTraffic")
+    if "sdcardTraffic" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no sdcardTraffic")
+    base = sym["sdcardTraffic"][0]
+    addrs = [base + 4 * i for i in range(len(CARD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(CARD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + card_summary(prev, None),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in CARD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + card_summary(span, args.watch),
                   flush=True)
             prev = now
     except KeyboardInterrupt:
@@ -1602,6 +1651,13 @@ def build_parser() -> argparse.ArgumentParser:
     fr.add_argument("--watch", type=float, metavar="SECONDS",
                     help="the passes of each SECONDS until Ctrl-C")
     fr.set_defaults(func=cmd_frames)
+
+    cd = sub.add_parser("card", help="the card's reads and writes, without "
+                        "halting")
+    cd.add_argument("--elf")
+    cd.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="per second over each SECONDS until Ctrl-C")
+    cd.set_defaults(func=cmd_card)
 
     il = sub.add_parser("ikbd-log", help="record the IKBD decoder's input "
                         "(debug builds)")

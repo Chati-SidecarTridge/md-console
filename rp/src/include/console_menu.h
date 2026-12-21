@@ -39,6 +39,7 @@ typedef struct {
   uint32_t aheadUs;   /* in wants: the plan ahead's records */
   uint32_t searchUs;  /* in wants: the search index's build */
   uint32_t listUs;    /* in wants: the list itself (the walk included) */
+  uint32_t slow[5];   /* passes over 20, 40, 60, 100 and 200 ms */
 } console_frame_times_t;
 extern volatile console_frame_times_t consoleFrameTimes;
 

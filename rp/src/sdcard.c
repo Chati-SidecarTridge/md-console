@@ -1,5 +1,37 @@
 #include "sdcard.h"
 
+#include "diskio.h"
+#include "pico/time.h"
+
+/* The card's traffic, summed since boot in every build: FatFs's sector
+ * reads and writes, wrapped at link time (-Wl,--wrap in CMakeLists.txt) so
+ * fatfs-sdk stays untouched. Read over SWD (tools/dev/swd.py card). */
+volatile struct {
+  uint32_t reads, readSectors, readUs;
+  uint32_t writes, writeSectors, writeUs;
+} sdcardTraffic;
+
+DRESULT __real_disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count);
+DRESULT __real_disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count);
+
+DRESULT __wrap_disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
+  uint32_t t0 = time_us_32();
+  DRESULT r = __real_disk_read(pdrv, buff, sector, count);
+  sdcardTraffic.readUs += time_us_32() - t0;
+  sdcardTraffic.reads++;
+  sdcardTraffic.readSectors += count;
+  return r;
+}
+
+DRESULT __wrap_disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
+  uint32_t t0 = time_us_32();
+  DRESULT r = __real_disk_write(pdrv, buff, sector, count);
+  sdcardTraffic.writeUs += time_us_32() - t0;
+  sdcardTraffic.writes++;
+  sdcardTraffic.writeSectors += count;
+  return r;
+}
+
 static FATFS *mountedFsPtr = NULL;
 static bool sdMounted = false;
 
