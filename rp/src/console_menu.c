@@ -298,7 +298,27 @@ static void cut_palette(void) {
  * frame's palette goes out once the next publish returns: fb_publish()
  * waits for the ST to have copied the frame before it, which it shows from
  * the next VBL, the one that applies the palette. */
+/* "Leave for Booster?": a window over whatever is on screen
+ * while ESC waits for its answer (Return or fire: yes; Esc again or any
+ * direction: no). */
+static bool s_confirm;
+
+static void draw_confirm(void) {
+  const int w = 240, h = 44, x0 = (W - w) / 2, y0 = 60;
+  fb_fill_rect(x0, y0, w, h, s_ground);
+  console_draw_dither(x0, y0, w, 1, s_quiet);
+  console_draw_dither(x0, y0 + h - 1, w, 1, s_quiet);
+  console_draw_dither(x0, y0, 1, h, s_quiet);
+  console_draw_dither(x0 + w - 1, y0, 1, h, s_quiet);
+  static const char k_ask[] = "Leave for Booster?";
+  static const char k_keys[] = "Return or fire: yes. Esc: no.";
+  console_draw_text(k_ask, (W - (int)(sizeof k_ask - 1) * 8) / 2, y0 + 10, 1, 15, -1);
+  console_draw_small(k_keys, (W - (int)(sizeof k_keys - 1) * CONSOLE_SMALL_W) / 2, y0 + 28,
+                     s_quiet);
+}
+
 static void publish(void) {
+  if (s_confirm) draw_confirm();
   fb_publish();
   palette_set(s_pal_sent);
   memcpy(s_pal_sent, s_pal_now, sizeof s_pal_sent);
@@ -542,8 +562,20 @@ static void act_launch(const console_action_t *a) {
 }
 
 static void search_act(const console_action_t *a, uint32_t now);
+static void back_to_booster(void);
 
 static void act(const console_action_t *a, uint32_t now) {
+  if (s_confirm) { /* fire: yes; a direction: no */
+    if (a->button == CONSOLE_FIRE) {
+      DPRINTF("menu: Booster confirmed\n");
+      back_to_booster();
+    } else {
+      s_confirm = false;
+      console_sound_effect(CONSOLE_SND_BACK, 0);
+      DPRINTF("menu: staying in md-console\n");
+    }
+    return;
+  }
   if (s_mode == MODE_SEARCH) {
     search_act(a, now);
     return;
@@ -869,8 +901,27 @@ static void read_controls(uint32_t now) {
       if (k.is_press && s_mode == MODE_BROWSE) open_search();
       continue;
     }
+    if (s_confirm) { /* the question waits for its answer */
+      if (k.is_press && k.scancode == CONSOLE_SCAN_RETURN) {
+        DPRINTF("menu: Booster confirmed\n");
+        back_to_booster();
+      } else if (k.is_press && k.scancode == CONSOLE_SCAN_ESC) {
+        s_confirm = false;
+        console_sound_effect(CONSOLE_SND_BACK, 0);
+        DPRINTF("menu: staying in md-console\n");
+      } else if (k.scancode == CONSOLE_SCAN_FIRE || k.scancode == CONSOLE_SCAN_UP ||
+                 k.scancode == CONSOLE_SCAN_DOWN || k.scancode == CONSOLE_SCAN_LEFT ||
+                 k.scancode == CONSOLE_SCAN_RIGHT) {
+        console_input_key(&s_input, k.scancode, k.is_press, now); /* answered in act() */
+      }
+      continue; /* any other key: nothing */
+    }
     if (k.scancode == CONSOLE_SCAN_ESC) {
-      if (k.is_press) back_to_booster();
+      if (k.is_press) {
+        s_confirm = true;
+        console_sound_effect(CONSOLE_SND_OPEN, 0);
+        DPRINTF("menu: ESC, leave for Booster?\n");
+      }
       continue;
     }
     if (k.scancode == CONSOLE_SCAN_MUSIC) {

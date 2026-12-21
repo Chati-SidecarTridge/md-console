@@ -603,7 +603,7 @@ bool console_sync_busy(void) {
 const char *console_sync_status(void) {
   if (s_no_card) return "No SD card: insert one and restart";
   if (s_card_full) return "The card is full: free some space";
-  return s_state == SYNC_OUTDATED ? "Update md-console for new games" : NULL;
+  return s_state == SYNC_OUTDATED ? "Update the firmware for new games" : NULL;
 }
 
 bool console_sync_extra(const char *host_path, const char *dest) {
