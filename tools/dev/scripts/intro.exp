@@ -1,0 +1,27 @@
+# The power-on intro (run --realtime --sound with MD_CONSOLE_INTRO=1 in the
+# environment: EmuMD's other scripts press keys at once, so the intro plays
+# there only when asked). The logo bounces in from the left, swings and hops
+# lower each time, lands in the centre, holds a second, and the menu follows.
+expect hello ST hello #1: machine
+expect intro menu: intro
+record thuds
+sleep 0.4
+shot a
+sleep 0.4
+shot b
+sleep 0.4
+shot c
+sleep 0.4
+shot d
+sleep 0.4
+shot e
+sleep 0.6
+shot f
+sleep 0.6
+shot g
+sleep 0.6
+shot h
+expect over menu: intro over$
+record
+sleep 0.5
+shot menu

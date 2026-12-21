@@ -22,6 +22,8 @@
 #include "console_content.h"
 #include "console_draw.h"
 #include "console_input.h"
+#include "console_intro.h"
+#include "console_logo.h"
 #include "console_layout.h"
 #include "console_net.h"
 #include "console_search.h"
@@ -438,11 +440,69 @@ void console_menu_init(bool card) {
   DPRINTF("menu: ready\n");
 }
 
+/* ---- The power-on intro: the logo bounces in (console_intro.c) ---- */
+
+static enum { INTRO_OFF, INTRO_ARMED, INTRO_PLAYING } s_intro;
+static uint32_t s_intro_at;   /* when it started */
+static int s_intro_landed;    /* the hops whose thud was heard */
+static bool s_intro_music;    /* the music's state to give back */
+
+void console_menu_intro(void) { s_intro = INTRO_ARMED; }
+
+static void intro_start(void) {
+  s_intro = INTRO_PLAYING;
+  s_intro_at = now_ms();
+  s_intro_landed = 0;
+  s_intro_music = console_sound_music_on();
+  console_sound_music_now(false); /* the thuds alone; the music with the menu */
+  DPRINTF("menu: intro\n");
+}
+
+static void intro_end(bool skipped) {
+  s_intro = INTRO_OFF;
+  console_sound_music(s_intro_music);
+  DPRINTF("menu: intro over%s\n", skipped ? ", skipped" : "");
+}
+
+/* Any key pressed, or fire: the intro gives way to the menu. The presses
+ * are taken here, so the one that skips does nothing in the menu. */
+static bool intro_skipped(void) {
+  bool any = false;
+  ikbd_key_event_t k;
+  while (ikbd_pop_key(&k)) {
+    if (k.is_press) any = true;
+  }
+  ikbd_joystick_t j;
+  ikbd_read_joystick(1, &j);
+  return any || (j.pressed & IKBD_JOY_FIRE);
+}
+
+/* One frame of it. Its palette follows the frames as the menu's does
+ * (publish()): sent once the next frame is published, so the last
+ * frame's palette is the logo's when the menu takes over. */
+static void intro_frame(uint32_t now) {
+  console_intro_pos_t p =
+      console_intro_at(now - s_intro_at, CONSOLE_LOGO_W, CONSOLE_LOGO_H, W, FB_CHUNKED_H);
+  if (p.landed > s_intro_landed) {
+    console_sound_effect(CONSOLE_SND_BOUNCE, console_intro_thud(p.landed - 1));
+    s_intro_landed = p.landed;
+  }
+  fb_chunked_clear(0);
+  fb_blit_key(&console_logo, p.x, p.y, 0); /* on black; fb_blit would add 196 B of RAM code */
+  uint32_t t0 = time_us_32();
+  fb_publish();
+  consoleFrameTimes.publishUs += time_us_32() - t0;
+  palette_set(s_pal_sent);
+  memcpy(s_pal_sent, console_logo_palette, sizeof s_pal_sent);
+  if (p.done) intro_end(false);
+}
+
 void console_menu_restart(void) {
   console_input_init(&s_input);
   ikbd_set_input_mode(IKBD_INPUT_MOUSE_JOY1);
   palette_set(s_pal_sent);
   DPRINTF("menu: new ST session\n");
+  if (s_intro == INTRO_ARMED) intro_start();
 }
 
 static void enter_preview(uint32_t now);
@@ -2064,6 +2124,14 @@ static void fetch_lists(uint32_t now) {
 void console_menu_frame(void) {
   uint32_t now = now_ms();
   fetch_lists(now);
+  if (s_intro == INTRO_PLAYING) {
+    if (intro_skipped()) {
+      intro_end(true);
+    } else {
+      intro_frame(now);
+      return;
+    }
+  }
   read_controls(now);
   fade_frame();
   if (s_mode == MODE_LAUNCH) {

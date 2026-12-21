@@ -18,6 +18,7 @@
 #include "emul.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "aconfig.h"
@@ -33,6 +34,7 @@
 #include "devhooks.h"
 #include "fb.h"
 #include "ff.h"
+#include "hardware/watchdog.h"
 #include "ikbd.h"
 #include "memfunc.h"
 #include "palette.h"
@@ -166,6 +168,14 @@ void emul_start() {
   console_sync_init(card); /* the cache's recency file and margin */
   console_sound_init();
   console_menu_init(card);
+  /* The logo's intro at power-on only: not on the way back from a game or
+   * after SELECT, which restart the RP through the watchdog. EmuMD's scripts
+   * press keys as soon as the ST says hello: there only when asked. */
+#ifdef EMUMD
+  if (getenv("MD_CONSOLE_INTRO") != NULL) console_menu_intro();
+#else
+  if (!watchdog_caused_reboot()) console_menu_intro();
+#endif
 
   // Main loop:
   //   1. Drain the ROM3 commemul ring; ikbd_consume_rom3_sample keeps the

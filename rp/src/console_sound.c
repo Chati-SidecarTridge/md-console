@@ -365,6 +365,11 @@ void console_sound_music(bool on) {
   DPRINTF("sound: music %s\n", on ? "on" : "off");
 }
 
+void console_sound_music_now(bool on) {
+  s_music_on = on;
+  s_ym.fade = on ? CONSOLE_YM_FADE_ONE : 0; /* no fade: the tick follows */
+}
+
 bool console_sound_music_on(void) { return s_music_on; }
 
 void console_sound_toggle_music(void) {

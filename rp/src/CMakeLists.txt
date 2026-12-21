@@ -126,6 +126,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         download.c
         emul.c
         console_input.c
+        console_intro.c
         console_menu.c
         console_launch.c
         chandler.c

@@ -19,6 +19,11 @@ void console_menu_init(bool card);
  * input mode goes out again, and the menu starts over. */
 void console_menu_restart(void);
 
+/* The power-on intro (console_intro.h): armed once, after
+ * console_menu_init(); it plays from the ST's next hello, about 5 s, the
+ * catalogue's downloads going on meanwhile. Any key or fire skips it. */
+void console_menu_intro(void);
+
 /* One pass of the main loop: read the controls, act, draw, publish. */
 void console_menu_frame(void);
 

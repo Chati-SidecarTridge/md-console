@@ -27,6 +27,8 @@ void console_sound_effect(console_sound_t sound, int arg);
 /* The music on or off: it fades out, then waits where it was; it fades in
  * from there. */
 void console_sound_music(bool on);
+/* The same at once, without the fade: the intro's silence at power-on. */
+void console_sound_music_now(bool on);
 bool console_sound_music_on(void);
 
 /* The M key: the music off or on, and the choice saved in the app's

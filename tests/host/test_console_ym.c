@@ -86,6 +86,15 @@ static void sound_on_c(void) {
   console_ym_sound(&ym, CONSOLE_SND_LETTER, 26);
   console_ym_vbl(&ym, NULL, rz);
   CHECK((rz[4] | rz[5] << 8) < (r0[4] | r0[5] << 8));
+  /* the intro's landing: a noisy thud, softer for a lower hop */
+  uint8_t loud[CONSOLE_YM_REGS], soft[CONSOLE_YM_REGS];
+  console_ym_sound(&ym, CONSOLE_SND_BOUNCE, 15);
+  console_ym_vbl(&ym, NULL, loud);
+  console_ym_sound(&ym, CONSOLE_SND_BOUNCE, 6);
+  console_ym_vbl(&ym, NULL, soft);
+  CHECK_EQ(loud[7] & 0x20, 0); /* noise on channel C */
+  CHECK_EQ(loud[10], 15);
+  CHECK(soft[10] > 0 && soft[10] < loud[10]);
   /* every sound fits and ends */
   for (int s = 0; s < CONSOLE_SND_COUNT; s++) {
     console_ym_sound(&ym, (console_sound_t)s, 13);
