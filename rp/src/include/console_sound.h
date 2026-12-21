@@ -27,6 +27,8 @@ void console_sound_effect(console_sound_t sound, int arg);
 /* The music on or off: it fades out, then waits where it was; it fades in
  * from there. */
 void console_sound_music(bool on);
+/* The same at once, without the fade: the intro's silence at power-on. */
+void console_sound_music_now(bool on);
 bool console_sound_music_on(void);
 
 /* The M key: the music off or on, and the choice saved in the app's
@@ -37,11 +39,18 @@ void console_sound_toggle_music(void);
  * ago, or NULL. */
 const char *console_sound_credit(void);
 
+/* The tune playing's credit shown again for its full time: after the
+ * power-on intro, which hid it. */
+void console_sound_credit_again(void);
+
 /* The next tune not on the card yet, while one plays (the lowest of the
  * download's wants): false when none is wanted. */
 #include "console_sync.h"
 bool console_sound_wanted(console_want_t *w);
 /* A wanted file arrived: the next missing tune is looked for again. */
+/* The tunes' list was replaced (a catalogue update): the wanted tune's entry
+ * is looked up again, its size and CRC may have changed. */
+void console_sound_tunes_changed(void);
 void console_sound_arrived(const char *path);
 
 #endif /* CONSOLE_SOUND_H */

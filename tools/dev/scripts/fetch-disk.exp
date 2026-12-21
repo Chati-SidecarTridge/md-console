@@ -1,9 +1,8 @@
-# A disk-sized download while the menu is browsed (a debug build; run with a
-# copy of the sample whose console/NETTEST.TXT reads
-#   console/TEST/DISK800.BIN /console/TEST/DISK800.BIN
-# and a console/TEST folder, and tools/dev/content_server.py on port 8080
-# serving a root with that 800 KB file, slowed with /_knobs?kbps=...). Every
-# move is answered while the file arrives; then it is on the card whole.
+# A disk-sized download while the menu is browsed (a debug build; run with
+# --realtime on a copy of the sample whose console/NETTEST.TXT reads
+# 'console/DISK/04/04302DB7.D01 /console/TEST/DISK.BIN', B17's first disk on
+# the published host, and a console/TEST folder). Every move is answered while
+# the file arrives; then it is on the card whole.
 expect hello ST hello #1: machine
 expect session menu: new ST session
 # The fetch starts as soon as the Wi-Fi is up, which races the ST's hello; at
@@ -26,5 +25,5 @@ expect back menu: UP in the preview, back at B
 key left
 expect l1 menu: LEFT at B
 shot browsing
-expect fetched net: fetched /console/TEST/DISK800.BIN, 819200 bytes
+expect fetched net: fetched /console/TEST/DISK.BIN, 839680 bytes
 expect figures net: .* KB/s, .* writes

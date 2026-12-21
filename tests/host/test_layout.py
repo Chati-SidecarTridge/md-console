@@ -241,6 +241,8 @@ PAIRS = [
      lambda rp: rp["CART_ROM3_DMA_POS_WINDOW"]),
     ("ST features window", lambda st: rom3(st, "ST_FEATURES_WINDOW"),
      lambda rp: rp["CART_ROM3_ST_FEATURES_WINDOW"]),
+    ("TOS country window", lambda st: rom3(st, "ST_COUNTRY_WINDOW"),
+     lambda rp: rp["CART_ROM3_COUNTRY_WINDOW"]),
     ("ST feature: blitter", lambda st: st["ST_FEATURE_BLITTER"],
      lambda rp: rp["CART_ST_FEATURE_BLITTER"]),
     # The stopwatch: Timer-A's tick, in nanoseconds (fb.c converts).
@@ -264,14 +266,16 @@ PROFILES = ("50FPS", "25FPS")
 class LaunchImage(unittest.TestCase):
     """The launch image (target/atarist/src/launch/) against the RP's copy of
     the Drives Emulator's floppy: the window layout floppy.s and floppy.c
-    share, where floppy.s sits, and the build's limit on LAUNCH.BIN."""
+    share, where floppy.s sits, the build's limit on LAUNCH.BIN, and the
+    question the image asks at each boot (run the floppy, or the menu)."""
 
     def setUp(self):
         launch = os.path.join(ST_SRC, "launch")
         self.floppy_s = asm_equs(os.path.join(launch, "floppy.s"))
         self.launch_s = asm_equs(os.path.join(launch, "launch.s"))
         inc = os.path.join(RP_SRC, "include")
-        self.rp = c_defines(os.path.join(inc, "chandler.h"), os.path.join(inc, "floppy.h"))
+        self.rp = c_defines(os.path.join(inc, "chandler.h"), os.path.join(inc, "floppy.h"),
+                            os.path.join(inc, "console_launch.h"))
         with open(os.path.join(launch, "launch.ld")) as f:
             self.ld = f.read()
         with open(os.path.join(REPO, "target", "atarist", "build.sh")) as f:
@@ -287,8 +291,20 @@ class LaunchImage(unittest.TestCase):
         at = int(re.search(r"\.text_floppy\s+(0x[0-9A-Fa-f]+)", self.ld).group(1), 16)
         self.assertEqual(self.launch_s["FLOPPYEMUL"] - self.launch_s["ROM4_ADDR"], at)
 
-    def test_image_ends_before_the_exchange_area(self):
-        self.assertEqual(self.launch_max, self.rp["CHANDLER_RANDOM_TOKEN_OFFSET"])
+    def test_image_ends_before_the_question(self):
+        ask = self.launch_s["LAUNCH_ASK_ADDR"] - self.launch_s["ROM4_ADDR"]
+        self.assertEqual(ask, self.rp["CONSOLE_LAUNCH_ASK_OFFSET"])
+        self.assertEqual(self.launch_max, ask)
+        self.assertLessEqual(ask + 2, self.rp["CHANDLER_RANDOM_TOKEN_OFFSET"])
+
+    def test_the_question_and_the_signal(self):
+        for st, rp in (("LAUNCH_ASK_FLOPPY", "CONSOLE_LAUNCH_ASK_FLOPPY"),
+                       ("LAUNCH_ASK_MENU", "CONSOLE_LAUNCH_ASK_MENU"),
+                       ("LAUNCH_MENU_SIGNAL_1", "CONSOLE_LAUNCH_MENU_SIGNAL_1"),
+                       ("LAUNCH_MENU_SIGNAL_2", "CONSOLE_LAUNCH_MENU_SIGNAL_2"),
+                       ("LAUNCH_MENU_SIGNAL_3", "CONSOLE_LAUNCH_MENU_SIGNAL_3")):
+            self.assertEqual(self.launch_s[st], self.rp[rp], st)
+        self.assertEqual(self.launch_s["ROM3_ADDR"], 0xFB0000)
 
 
 class Layout(unittest.TestCase):

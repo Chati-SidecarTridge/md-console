@@ -23,9 +23,10 @@
 /* A file the menu wants on the card: its path in the layout, relative to the
  * console folder ("GAME/99/99DF74D3.PIC", "TILE/T/04.TIL"), the same on the
  * host and the card, and what it must arrive as. */
-#define CONSOLE_WANT_PATH 24
+#define CONSOLE_WANT_PATH 23 /* the longest, "GAME/99/99DF74D3.PIC", is 21 */
 typedef struct {
   char path[CONSOLE_WANT_PATH];
+  bool absent; /* the asker found it missing on the card: not asked again */
   uint32_t size, crc;
 } console_want_t;
 #define CONSOLE_WANTS_MAX 16
@@ -48,6 +49,22 @@ bool console_sync_card_full(void);
 /* True when the file at `path` failed lately and waits for its retry. */
 bool console_sync_failed(const char *path, uint32_t now_ms);
 
+/* True when the wanted file is known to be on the card; with `ask_card`,
+ * the card is asked when it is not known yet (one f_stat). */
+bool console_sync_have(const console_want_t *w, bool ask_card);
+
+/* True when the background walk found every game's files of the card's
+ * catalogue on the card and nothing was evicted since (WALKED.BIN); the
+ * walk then marks it, once, with console_sync_mark_walked(). */
+bool console_sync_walked(void);
+void console_sync_mark_walked(void);
+
+/* Where the walk had got to for this catalogue (WALK.BIN), a letter and a
+ * game in it, so a new start goes on from there; saved at each new letter
+ * and tile page. */
+bool console_sync_walk_letter(int *letter, int *game);
+void console_sync_save_walk(int letter, int game);
+
 /* The letter in view (0..26): its index comes first, then the nearest. */
 void console_sync_focus(int letter);
 
@@ -62,6 +79,9 @@ bool console_sync_poll(uint32_t now_ms, console_arrival_t *out);
 /* The path of the wanted file on its way ("" when none), for a progress
  * bar that counts it as it arrives. */
 const char *console_sync_fetching(void);
+/* The same for each of the two files that may be on their way at once
+ * (slot 0 is console_sync_fetching()'s). */
+const char *console_sync_fetching_on(int slot);
 
 /* A line for the screen when the cache cannot follow the host (it publishes
  * a newer layout), NULL otherwise. */
@@ -72,6 +92,10 @@ bool console_sync_busy(void);
 
 /* True while the card has less than the margin free: look-ahead waits. */
 bool console_sync_low_space(void);
+
+/* True while the card has more than twice the margin free: the background
+ * fill stops below that, so it never makes the cache evict to refill. */
+bool console_sync_room_to_fill(void);
 
 /* Drops a download on its way when its path starts with `prefix` (a
  * preview left: "DISK/"), so the slot is free for what comes next. */

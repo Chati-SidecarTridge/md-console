@@ -1,0 +1,24 @@
+# The quick search (run with --realtime on an empty card; the published
+# host): once the catalogue is on the card the title file is built; TAB opens
+# the search, typing narrows the matches, down marks the second, Return shows
+# that game as F2 does; TAB opens it again and Esc closes it (not Booster).
+expect hello ST hello #1: machine
+expect titles search: [0-9]+ titles
+key tab
+expect open menu: search open
+key 0x25
+key 0x17
+key 0x2E
+key 0x25
+expect found menu: search "KICK", [0-9]+ found
+sleep 1
+shot search
+key down
+key return
+expect picked menu: search picked K [0-9]+, .*KICK
+sleep 2
+shot picked
+key tab
+expect open2 menu: search open
+key esc
+expect closed menu: search closed

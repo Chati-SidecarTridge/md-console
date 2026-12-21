@@ -14,6 +14,21 @@
 
 #include "console_content.h"
 
+/* The launch image asks at every ST boot whether to run the floppy: a word
+ * the RP writes in the launch window, just below the floppy's exchange area
+ * (the image ends before it: build.sh's launch_max), read by launch.s's
+ * pre_auto. FLOPPY on the first boot after the launch; the RP writes MENU
+ * once the floppy has spoken, so any later boot (the reset button, a power
+ * cycle that left the RP powered) asks for the menu: launch.s then reads
+ * the three ROM3 words below in a row, waits in RAM and cold-resets, and
+ * the RP restarts into md-console. Mirrored in launch.s (test_layout.py). */
+#define CONSOLE_LAUNCH_ASK_OFFSET 0x81FC
+#define CONSOLE_LAUNCH_ASK_FLOPPY 0x464C /* "FL" */
+#define CONSOLE_LAUNCH_ASK_MENU 0x4D45   /* "ME" */
+#define CONSOLE_LAUNCH_MENU_SIGNAL_1 0x4D44 /* ROM3 reads at $FBxxxx, in order */
+#define CONSOLE_LAUNCH_MENU_SIGNAL_2 0x434E
+#define CONSOLE_LAUNCH_MENU_SIGNAL_3 0x4D4E
+
 typedef struct {
   uint32_t game_id; /* the game's id in its letter's index */
   uint32_t set_id;  /* its disk set, DISK/<xx>/<set>.SET */
@@ -48,5 +63,9 @@ bool console_launch_take(console_launch_t *out);
  * Drives Emulator's floppy), puts the game's disk set in drive A's slots in
  * its order and runs the floppy until the RP restarts. Does not return. */
 void console_launch_run(const console_launch_t *launch);
+
+/* Once the floppy has spoken: the launch image's next boot asks for the
+ * menu (CONSOLE_LAUNCH_ASK_OFFSET). */
+void console_launch_ask_menu(void);
 
 #endif /* CONSOLE_LAUNCH_H */

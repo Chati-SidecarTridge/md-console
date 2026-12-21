@@ -100,6 +100,12 @@ void fb_publish(void);
  *         the wait. */
 void fb_pump_rom3(void);
 
+/** @brief A function fb_publish() calls over and over while it waits for
+ *         the ST's acknowledgement, besides draining the ROM3 ring: work
+ *         that must not wait for the next frame (the network's). It must be
+ *         short and never touch the card. NULL, the default, for none. */
+void fb_set_wait_hook(void (*hook)(void));
+
 /** @brief Who copies each frame to the ST's screen, from its next VBL on:
  *         CART_BLIT_MODE_AUTO (the default: the blitter when the sound goes
  *         through the DMA chip, the CPU when Timer-B plays it on the YM),
@@ -117,6 +123,12 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece);
  *         memcpy). Updated every fb_publish(); stale-by-one is fine
  *         for an on-screen timing readout. */
 uint32_t fb_last_convert_us(void);
+
+/* The last fb_publish(): when it saw the ST's acknowledgement of the frame
+ * before (time_us_32()), and how long it waited for it. A wait of about
+ * nothing means that frame was late; otherwise the next acknowledgement
+ * comes one frame after this one, the time the app has for its next pass. */
+void fb_publish_timing(uint32_t *ack_us, uint32_t *waited_us);
 
 #ifdef __cplusplus
 }

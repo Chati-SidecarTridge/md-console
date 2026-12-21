@@ -5,6 +5,7 @@
 #include "console_launch.h"
 
 #include "aconfig.h"
+#include "blink.h"
 #include "cart_shared.h"
 #include "commemul.h"
 #include "console_content.h"
@@ -208,6 +209,7 @@ static bool launch_disks(const console_launch_t *launch) {
   }
   SettingsContext *ctx = aconfig_getContext();
   int first = launch->game_disk >= 1 && launch->game_disk <= set.disks ? launch->game_disk - 1 : 0;
+  console_floppy_set_disks(first + 1, set.disks); /* SELECT blinks the set's numbers */
   for (int k = 0; k < set.disks; k++) {
     int i = (first + k) % set.disks; /* slot k holds the set's disk i */
     char ext[8], path[CONSOLE_PATH_MAX], rw[CONSOLE_PATH_MAX];
@@ -223,10 +225,22 @@ static bool launch_disks(const console_launch_t *launch) {
   return true;
 }
 
+static void set_ask(uint16_t answer) {
+  *((volatile uint16_t *)((uintptr_t)&__rom_in_ram_start__ + CONSOLE_LAUNCH_ASK_OFFSET)) =
+      answer;
+}
+
+void console_launch_ask_menu(void) {
+  set_ask(CONSOLE_LAUNCH_ASK_MENU);
+  DPRINTF("launch: the floppy runs; the ST's next boot is the menu\n");
+}
+
 void console_launch_run(const console_launch_t *launch) {
   /* As emul_start(): the window cleared, then the image; the bus; the
-   * capture ring the floppy's commands arrive through. */
+   * capture ring the floppy's commands arrive through. The image's boot
+   * runs the floppy this once (CONSOLE_LAUNCH_ASK_OFFSET). */
   COPY_FIRMWARE_TO_RAM((uint16_t *)target_launch, target_launch_length);
+  set_ask(CONSOLE_LAUNCH_ASK_FLOPPY);
   if (init_romemul(false) < 0) panic("init_romemul failed");
   if (commemul_init() < 0) panic("commemul_init failed");
 
@@ -243,5 +257,6 @@ void console_launch_run(const console_launch_t *launch) {
     settings_put_string(aconfig_getContext(), ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED,
                         "false");
   }
+  blink_init(); /* the green LED shows the floppy's activity */
   console_floppy_run(); /* does not return */
 }

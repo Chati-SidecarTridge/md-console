@@ -16,13 +16,14 @@
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
 #define ACONFIG_PARAM_MUSIC "MUSIC" /* md-console: the music on (M) */
-/* md-console: the content host, a base URL ("http://host:port"); empty, no
- * downloads. In EmuMD, the content server on this computer
- * (tools/dev/content_server.py, port 8080), which the device sees at
- * 10.0.2.2. */
+/* md-console: the content host, a base URL ("http://host:port/path", files
+ * under <base>/console/); empty, no downloads. The published folder
+ * (docs/content-layout.md), on the device and in EmuMD alike. */
 #define ACONFIG_PARAM_HOST "HOST"
 /* md-console: the megabytes the cache keeps free on the card */
 #define ACONFIG_PARAM_CACHE_FREE "CACHEFREE"
+/* How many letters and games ahead of the user to load (0: none). */
+#define ACONFIG_PARAM_PREFETCH "PREFETCH"
 /* The Drives Emulator's floppy settings (its aconfig.h's names), which
  * floppy.c reads. A launch sets them in RAM, never saved: the drive A slots
  * hold the disk set's paths in order. */
@@ -41,11 +42,7 @@
 #define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_B "FLOPPY_DRIVE_B"
 #define ACONFIG_PARAM_DRIVES_FLOPPY_BOOT_ENABLED "FLOPPY_BOOT"
 #define ACONFIG_PARAM_DRIVES_FLOPPY_XBIOS_ENABLED "FLOPPY_XBIOS"
-#ifdef EMUMD
-#define ACONFIG_HOST_DEFAULT "http://10.0.2.2:8080"
-#else
-#define ACONFIG_HOST_DEFAULT ""
-#endif
+#define ACONFIG_HOST_DEFAULT "http://ataristdb.sidecartridge.com/v2"
 
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1

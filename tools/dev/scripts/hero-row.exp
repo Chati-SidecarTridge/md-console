@@ -1,4 +1,5 @@
-# md-console's menu over the sample (run with --sd build/sample): the hero and
+# md-console's menu over the sample (run with --sd build/sample --md-option
+# wifi=off, so the published lists do not replace the sample's): the hero and
 # the row of tiles for T, the focus moved with right and left.
 expect hello ST hello #1: machine
 video

@@ -21,7 +21,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 HEADER = REPO / "rp/src/include/console_tune_builtin.h"
 NAME = "Console theme"
-AUTHOR = "md-console"
+AUTHOR = "built in"
 
 CLOCK = 2_000_000          # the ST's YM clock
 FRAMES_PER_STEP = 6        # a sixteenth at 125 beats a minute, 50 frames a second

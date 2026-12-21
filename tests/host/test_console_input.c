@@ -178,7 +178,50 @@ static void counter_wraps(void) {
   CHECK_EQ(t.count, 7u);
 }
 
+/* Letter keys by their place: QWERTY (UK 3, USA 0), QWERTZ (Germany 1,
+ * Switzerland 7 and 8: Y and Z swapped), AZERTY (France 2: A/Q, Z/W, M
+ * beside L); digits to 0; the arrows and the rest to nothing. */
+static void key_rows(void) {
+  CHECK_EQ(console_key_row(0x1E, 3), 'A');
+  CHECK_EQ(console_key_row(0x32, 3), 'M');
+  CHECK_EQ(console_key_row(0x15, 3), 'Y');
+  CHECK_EQ(console_key_row(0x2C, 0), 'Z');
+  CHECK_EQ(console_key_row(0x19, 3), 'P');
+  CHECK_EQ(console_key_row(0x26, 3), 'L');
+  CHECK_EQ(console_key_row(0x02, 3), '0'); /* 1 */
+  CHECK_EQ(console_key_row(0x0B, 1), '0'); /* 0 */
+  CHECK_EQ(console_key_row(0x15, 1), 'Z');
+  CHECK_EQ(console_key_row(0x2C, 1), 'Y');
+  CHECK_EQ(console_key_row(0x15, 8), 'Z');
+  CHECK_EQ(console_key_row(0x2C, 7), 'Y');
+  CHECK_EQ(console_key_row(0x10, 2), 'A');
+  CHECK_EQ(console_key_row(0x1E, 2), 'Q');
+  CHECK_EQ(console_key_row(0x11, 2), 'Z');
+  CHECK_EQ(console_key_row(0x2C, 2), 'W');
+  CHECK_EQ(console_key_row(0x27, 2), 'M');
+  CHECK_EQ(console_key_row(0x32, 2), 0);
+  CHECK_EQ(console_key_row(0x27, 3), 0); /* ; on QWERTY */
+  CHECK_EQ(console_key_row(CONSOLE_SCAN_UP, 3), 0);
+  CHECK_EQ(console_key_row(CONSOLE_SCAN_FIRE, 3), 0);
+  CHECK_EQ(console_key_row(CONSOLE_SCAN_MUSIC, 3), 0);
+  CHECK_EQ(console_key_row(CONSOLE_SCAN_RANDOM, 3), 0);
+  CHECK_EQ(console_key_row(0x1C, 3), 0); /* Return */
+  int letters = 0;
+  for (int s = 0; s < 128; s++) letters += console_key_row((uint8_t)s, 3) >= 'A';
+  CHECK_EQ(letters, 26);
+  /* What the search box types: digits as digits, space, letters as above. */
+  CHECK_EQ(console_key_char(0x02, 3), '1');
+  CHECK_EQ(console_key_char(0x0A, 3), '9');
+  CHECK_EQ(console_key_char(0x0B, 3), '0');
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_FIRE, 3), ' ');
+  CHECK_EQ(console_key_char(0x1E, 3), 'A');
+  CHECK_EQ(console_key_char(0x15, 1), 'Z');
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_RETURN, 3), 0);
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_TAB, 3), 0);
+}
+
 int main(void) {
+  key_rows();
   press_once();
   left_right_speed_up();
   up_down_steady();

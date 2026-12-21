@@ -1,0 +1,9 @@
+# Any key skips the power-on intro (run --realtime with MD_CONSOLE_INTRO=1):
+# the menu at once, and the key does nothing else there.
+expect hello ST hello #1: machine
+expect intro menu: intro
+sleep 1
+key space
+expect skipped menu: intro over, skipped
+sleep 0.5
+shot menu

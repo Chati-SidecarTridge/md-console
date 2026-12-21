@@ -32,6 +32,8 @@ The expectations file has one step per line ('#' starts a comment):
   key <key>               press and release a key: space, return, esc, f1-f10,
                           0-9, up/down/left/right, or an ST scan code (0x39)
   hold <key> <seconds>    hold a key down
+  combo <key> <key>...    press keys down in order, then release them in
+                          reverse (lshift, control, alternate, or scan codes)
   fire [seconds]          joystick 1's fire: Hatari's right mouse button, which
                           it hands to joystick 1 while the game has the mouse
                           off (the same wire on a real ST); default 0.2 s
@@ -44,7 +46,7 @@ The expectations file has one step per line ('#' starts a comment):
                           relative paths it saves to land in the run folder
   reset warm|cold         reset the ST: warm keeps the Multi-device powered (the
                           RP keeps its state), cold powers it off and on
-  select tap|hold         press the Multi-device's SELECT, briefly or for 3 s
+  select tap              press the Multi-device's SELECT briefly
                           (EMU_SELECT_FILE; md-console's stand-in acts on it
                           during a launch)
   shot <name>             a screenshot, shots/<name>.png
@@ -90,7 +92,8 @@ MACHINES = {"st": ("st", "TOS_ST"), "megast": ("megast", "TOS_ST"),
             "ste": ("ste", "TOS_STE"), "megaste": ("megaste", "TOS_MSTE")}
 MDFW = HERE / "mdfw.sh"
 KEYS = {"space": 0x39, "return": 0x1C, "esc": 0x01, "backspace": 0x0E, "tab": 0x0F,
-        "up": 0x48, "down": 0x50, "left": 0x4B, "right": 0x4D, "help": 0x62, "undo": 0x61}
+        "up": 0x48, "down": 0x50, "left": 0x4B, "right": 0x4D, "help": 0x62, "undo": 0x61,
+        "lshift": 0x2A, "control": 0x1D, "alternate": 0x38}
 KEYS.update({f"f{n}": 0x3A + n for n in range(1, 11)})
 KEYS.update({str(n): 0x01 + n for n in range(1, 10)})
 KEYS["0"] = 0x0B
@@ -192,6 +195,13 @@ def parse_steps(path: Path) -> list[tuple[str, ...]]:
             float(secs)
             keycode(what)
             steps.append((kind, what, secs))
+        elif kind == "combo":
+            keys = rest.split()
+            if len(keys) < 2:
+                sys.exit(f"error: {path}:{n}: combo needs two keys or more")
+            for k in keys:
+                keycode(k)
+            steps.append((kind, *keys))
         elif kind == "fire":
             steps.append((kind, str(float(rest or 0.2))))
         elif kind == "record":
@@ -208,8 +218,8 @@ def parse_steps(path: Path) -> list[tuple[str, ...]]:
         elif kind == "video":
             steps.append((kind,))
         elif kind == "select":
-            if rest not in ("tap", "hold"):
-                sys.exit(f"error: {path}:{n}: select tap or select hold")
+            if rest != "tap":
+                sys.exit(f"error: {path}:{n}: select tap")
             steps.append((kind, rest))
         elif kind in ("key", "shot", "sleep", "debug", "stage"):
             if kind == "key":
@@ -323,7 +333,7 @@ def main() -> int:
     cmd += ["--control-socket", sock_path]
 
     # A private HOME, or Hatari loads the user's saved configuration; headless.
-    # EMU_SELECT_FILE: a "select" step writes "tap" or "hold" there, and the
+    # EMU_SELECT_FILE: a "select" step writes "tap" there, and the
     # firmware's EmuMD stand-in (emu/template_extra.c) presses SELECT so.
     env = dict(os.environ, HOME=str(run_dir / "home"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                EMU_SELECT_FILE=str(run_dir / "select"))
@@ -392,6 +402,16 @@ def main() -> int:
                 command(f"hatari-event keypress {code}")
                 time.sleep(args.key_hold)
                 say(f"key {step[1]}")
+            elif kind == "combo":
+                codes = [f"0x{keycode(k):02x}" for k in step[1:]]
+                for code in codes:
+                    command(f"hatari-event keydown {code}")
+                    time.sleep(0.05)
+                for code in reversed(codes):
+                    command(f"hatari-event keyup {code}")
+                    time.sleep(0.05)
+                time.sleep(args.key_hold)
+                say("combo " + " ".join(step[1:]))
             elif kind == "hold":
                 code = f"0x{keycode(step[1]):02x}"
                 command(f"hatari-event keydown {code}")

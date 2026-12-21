@@ -360,6 +360,11 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece) {
       (uint16_t)(mode | (piece << 8));
 }
 
+static void (*s_wait_hook)(void);
+static uint32_t s_ack_us, s_waited_us; /* the last publish's (fb_publish_timing) */
+
+void fb_set_wait_hook(void (*hook)(void)) { s_wait_hook = hook; }
+
 void fb_publish(void) {
   /* 1. Transpose chunked -> planar, in place in the chunky buffer (RP RAM,
    *    dual-core). This is the slow part (~1 ms) but it does NOT touch the
@@ -376,12 +381,15 @@ void fb_publish(void) {
   uint32_t t_wait = time_us_32();
   while (s_vbl_seen == s_vbl_published) {
     fb_pump_rom3();
+    if (s_wait_hook) s_wait_hook();
     if (time_us_32() - t_wait > FB_VSYNC_TIMEOUT_US) {
       fbAckTimeouts++;
       break;
     }
   }
   s_vbl_published = s_vbl_seen;
+  s_ack_us = time_us_32();
+  s_waited_us = s_ack_us - t_wait;
 
   /* 3. Publish: fast chunk-reversed copy of the planes -> cart FB. This is
    *    the only cart-FB write and it's short (~120 us), so it fits in
@@ -397,3 +405,8 @@ void fb_publish(void) {
 }
 
 uint32_t fb_last_convert_us(void) { return last_convert_us; }
+
+void fb_publish_timing(uint32_t *ack_us, uint32_t *waited_us) {
+  *ack_us = s_ack_us;
+  *waited_us = s_waited_us;
+}

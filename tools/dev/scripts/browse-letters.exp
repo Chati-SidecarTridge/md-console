@@ -1,4 +1,5 @@
-# Browsing by letter over the sample (--sd build/sample): up and down change
+# Browsing by letter over the sample (--sd build/sample --md-option wifi=off,
+# so the published lists do not replace the sample's): up and down change
 # letter, each letter keeps its focus, the ends of the alphabet hold.
 expect hello ST hello #1: machine
 video

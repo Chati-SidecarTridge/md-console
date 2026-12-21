@@ -10,6 +10,7 @@
 #define CONSOLE_NET_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
   CONSOLE_NET_OFF,     /* no Wi-Fi set up (no network name, or AP mode) */
@@ -23,6 +24,8 @@ typedef enum {
   CONSOLE_FETCH_BUSY,   /* on its way */
   CONSOLE_FETCH_DONE,   /* on the card under its destination */
   CONSOLE_FETCH_FAILED, /* not on the card; the destination is untouched */
+  CONSOLE_FETCH_READY,  /* whole and checked in its temporary file: the next
+                           fetch may start, then console_net_complete() */
 } console_fetch_t;
 
 /* Reads the global settings' Wi-Fi and the app's host, brings the Wi-Fi chip
@@ -32,6 +35,12 @@ void console_net_init(void);
 /* One pass of the network: lwIP's work, the join's progress, a download's
  * next piece (at most one card write). Call on every pass of the main loop. */
 void console_net_poll(void);
+
+/* The main loop's own work in the last pass, its waits left out (the menu
+ * without the publish's wait for the ST, the sound): a download's card
+ * writes in the next pass give it room before the frame after (see
+ * console_net.c). */
+void console_net_frame_work(uint32_t us);
 
 console_net_state_t console_net_state(void);
 
@@ -56,7 +65,47 @@ uint32_t console_net_bytes(void);
  * nothing of it. */
 void console_net_cancel(void);
 
-/* The fetch's state; DONE and FAILED are reported once, then IDLE. */
+/* The download in flight stopped at once, its file closed on the card:
+ * before the RP restarts. */
+void console_net_stop(void);
+
+/* The fetch's state; DONE and FAILED are reported once, then IDLE. READY
+ * stays until console_net_complete(), and a new fetch may start meanwhile:
+ * its request goes out while the finished file waits for its rename. */
 console_fetch_t console_net_fetch_result(void);
+
+/* The READY file under its destination (its folders made if missing): DONE,
+ * or FAILED with the destination untouched. IDLE when none is ready. */
+console_fetch_t console_net_complete(void);
+
+/* Two files may be on their way at once (download.h's DOWNLOAD_SLOTS): the
+ * functions above act on slot 0, these on the slot given. */
+bool console_net_fetch_on(int slot, const char *path, const char *dest, uint32_t size,
+                          uint32_t crc);
+console_fetch_t console_net_fetch_result_on(int slot);
+console_fetch_t console_net_complete_on(int slot);
+void console_net_cancel_on(int slot);
+uint32_t console_net_bytes_on(int slot);
+
+/* Where a file's time goes, summed over the files fetched whole, in µs, read
+ * over SWD (tools/dev/swd.py downloads, which knows this order) in release
+ * builds too. The gap is from one file's end to the next one's start, only
+ * gaps under a second (the slot left idle is not the client's time); a card
+ * check is console_sync's f_stat of a file it may lack. */
+typedef struct {
+  uint32_t files;
+  uint32_t startUs;   /* the fetch's call: folders, the file opened, request sent */
+  uint32_t headersUs; /* request sent to the 2xx headers */
+  uint32_t bodyUs;    /* headers to the last byte */
+  uint32_t seenUs;    /* the last byte to the main loop noticing it */
+  uint32_t closeUs;   /* the file closed and checked */
+  uint32_t renameUs;  /* the file put in its place */
+  uint32_t gapUs;
+  uint32_t gaps;
+  uint32_t checkUs;
+  uint32_t checks;
+  uint32_t bytes;
+} console_net_times_t;
+extern volatile console_net_times_t consoleNetTimes;
 
 #endif /* CONSOLE_NET_H */

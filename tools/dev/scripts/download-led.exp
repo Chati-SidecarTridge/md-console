@@ -1,0 +1,10 @@
+# The green LED while content downloads (run with a card without
+# console/INDEX/Q.IDX, such as a copy of the sample; the published host): it
+# lights when a file starts downloading, blinks while it arrives, and is off
+# once the downloads are done. EmuMD logs the LED's changes.
+expect hello ST hello #1: machine
+expect fetching net: fetching http://
+expect on Wi-Fi: LED on
+expect fetched net: fetched /console/INDEX/Q.NEW, [0-9]+ bytes
+expect off Wi-Fi: LED off
+sleep 2

@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define CONSOLE_TUNE_BUILTIN_NAME "Console theme"
-#define CONSOLE_TUNE_BUILTIN_AUTHOR "md-console"
+#define CONSOLE_TUNE_BUILTIN_AUTHOR "built in"
 #define CONSOLE_TUNE_BUILTIN_FRAMES 768u
 
 static const uint8_t console_tune_builtin[] = {

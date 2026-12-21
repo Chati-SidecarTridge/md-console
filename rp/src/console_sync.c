@@ -16,6 +16,7 @@
 #include "console_cache.h"
 #include "console_content.h"
 #include "console_net.h"
+#include "console_sound.h"
 #include "constants.h"
 #include "debug.h"
 #include "ff.h"
@@ -51,6 +52,11 @@ static console_want_t s_wants[CONSOLE_WANTS_MAX];
 static int s_nwants;
 static console_want_t s_want; /* the one on its way */
 static bool s_dropped;        /* it was dropped: not a failure to remember */
+/* The second file at once (console_net's slot 1): a wanted file only, while
+ * the first slot fetches one. */
+static bool s_get1;
+static console_want_t s_want1;
+static bool s_dropped1;
 
 /* Files known to be on the card (so the card is not asked every frame),
  * and files that failed lately (so one never starves the rest). */
@@ -154,6 +160,12 @@ static void mark_present(const char *path) {
   s_present_next = (s_present_next + 1) % PRESENT_MAX;
 }
 
+static void forget_present(const char *path) {
+  for (int i = 0; i < PRESENT_MAX; i++) {
+    if (strcmp(s_present[i], path) == 0) s_present[i][0] = '\0';
+  }
+}
+
 static bool on_card(const console_want_t *w) {
   for (int i = 0; i < PRESENT_MAX; i++) {
     if (strcmp(s_present[i], w->path) == 0) return true;
@@ -161,9 +173,21 @@ static bool on_card(const console_want_t *w) {
   char path[CONSOLE_PATH_MAX];
   FILINFO fi;
   path_of(w->path, path);
-  if (f_stat(path, &fi) != FR_OK) return false;
+  uint32_t t0 = time_us_32();
+  FRESULT r = f_stat(path, &fi);
+  consoleNetTimes.checkUs += time_us_32() - t0;
+  consoleNetTimes.checks++;
+  if (r != FR_OK) return false;
   mark_present(w->path);
   return true;
+}
+
+bool console_sync_have(const console_want_t *w, bool ask_card) {
+  if (ask_card) return on_card(w);
+  for (int i = 0; i < PRESENT_MAX; i++) {
+    if (strcmp(s_present[i], w->path) == 0) return true;
+  }
+  return false;
 }
 
 static bool failed_lately(const console_want_t *w, uint32_t now) {
@@ -197,6 +221,8 @@ void console_sync_wrote(uint32_t bytes) {
 }
 
 bool console_sync_low_space(void) { return s_free_known && s_free < s_margin; }
+
+bool console_sync_room_to_fill(void) { return s_free_known && s_free > 2u * s_margin; }
 
 static void count_free(void) {
   DWORD clusters = 0;
@@ -241,6 +267,86 @@ static void offer_shard(int n) {
   f_closedir(&d);
 }
 
+/* ---- The walk's mark: WALKED.BIN holds the serial of the catalogue whose
+ * games' files (all but the disks) the background walk found on the card, so
+ * a later boot skips the walk (a card's worth of checks, one a frame, for
+ * minutes). A new catalogue has another serial; an eviction deletes it. ---- */
+
+
+bool console_sync_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  uint32_t serial, mark = 0;
+  UINT got = 0;
+  FIL f;
+  if (!console_catalog_serial(&serial)) return false;
+  path_of("WALKED.BIN", path);
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  f_read(&f, &mark, sizeof mark, &got);
+  f_close(&f);
+  return got == sizeof mark && mark == serial;
+}
+
+void console_sync_mark_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  uint32_t serial;
+  UINT put = 0;
+  FIL f;
+  /* Only with every list on the card and the catalogue current: a lap that
+   * ran while a list was missing (its fetch failed) did not see its games. */
+  if (s_state != SYNC_DONE || !console_catalog_serial(&serial)) return;
+  path_of("WALKED.BIN", path);
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+  f_write(&f, &serial, sizeof serial, &put);
+  f_close(&f);
+  DPRINTF("sync: the card holds catalogue %lu whole\n", (unsigned long)serial);
+}
+
+/* Where the walk got to: WALK.BIN holds the catalogue's serial, the letter
+ * and the game the walk reached, written at each new letter and tile page
+ * (8 games), so a new start
+ * (a power-on, the way back from a game) goes on from there instead of
+ * checking the letters already on the card again from the first. */
+bool console_sync_walk_letter(int *letter, int *game) {
+  char path[CONSOLE_PATH_MAX];
+  uint8_t b[7];
+  uint32_t serial, mark;
+  UINT got = 0;
+  FIL f;
+  if (!console_catalog_serial(&serial)) return false;
+  path_of("WALK.BIN", path);
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  f_read(&f, b, sizeof b, &got);
+  f_close(&f);
+  memcpy(&mark, b, sizeof mark);
+  if (got != sizeof b || mark != serial || b[4] >= CONSOLE_LETTERS_MAX) return false;
+  *letter = b[4];
+  *game = b[5] | b[6] << 8;
+  return true;
+}
+
+void console_sync_save_walk(int letter, int game) {
+  char path[CONSOLE_PATH_MAX];
+  uint8_t b[7];
+  uint32_t serial;
+  UINT put = 0;
+  FIL f;
+  if (letter < 0 || letter >= CONSOLE_LETTERS_MAX || !console_catalog_serial(&serial)) return;
+  memcpy(b, &serial, sizeof serial);
+  b[4] = (uint8_t)letter;
+  b[5] = (uint8_t)game;
+  b[6] = (uint8_t)(game >> 8);
+  path_of("WALK.BIN", path);
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+  f_write(&f, b, sizeof b, &put);
+  f_close(&f);
+}
+
+static void forget_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  path_of("WALKED.BIN", path);
+  f_unlink(path);
+}
+
 /* Below the margin, a few shard folders a pass; after the last, the oldest
  * batch goes. */
 static void removal_step(void) {
@@ -261,6 +367,7 @@ static void removal_step(void) {
     if (f_stat(path, &fi) == FR_OK && f_unlink(path) == FR_OK) s_free += fi.fsize;
   }
   memset(s_present, 0, sizeof s_present); /* some of them are gone */
+  if (s_evict.count) forget_walked();
   DPRINTF("sync: removed %u old files, %lu MB free\n", (unsigned)s_evict.count,
           (unsigned long)(s_free >> 20));
   if (s_evict.count == 0) { /* nothing left to remove: the card is full */
@@ -380,8 +487,11 @@ static int finish_letter(void) {
   return ok ? i : -1;
 }
 
-/* The catalogue just fetched: what to fetch, or nothing. */
-static void read_catalogue(uint32_t now) {
+/* The catalogue just fetched, into s_fresh; false once it has been dealt
+ * with (another layout, or not a catalogue). Its own frame, not inlined:
+ * the file's buffer is gone before the old catalogue is read, deep into
+ * FatFs on core 0's 4 KB stack. */
+static bool __attribute__((noinline)) read_fresh(uint32_t now) {
   char path[CONSOLE_PATH_MAX];
   uint8_t data[384];
   path_of("CATALOG.NEW", path);
@@ -398,13 +508,21 @@ static void read_catalogue(uint32_t now) {
     DPRINTF("sync: the host publishes layout %u, this firmware reads %u\n", version,
             (unsigned)CONSOLE_LAYOUT_VERSION);
     s_state = SYNC_OUTDATED;
-    return;
+    return false;
   }
   if (!ok || !console_catalog_parse(data, got, &s_fresh)) {
     f_unlink(path);
     fail(now, "the catalogue (not one)");
-    return;
+    return false;
   }
+  return true;
+}
+
+/* The catalogue just fetched: what to fetch, or nothing. */
+static void read_catalogue(uint32_t now) {
+  if (!read_fresh(now)) return;
+  char path[CONSOLE_PATH_MAX];
+  path_of("CATALOG.NEW", path);
   console_catalog_t card;
   bool have = console_catalog_read(&card);
   bool current = have && card.serial == s_fresh.serial;
@@ -437,6 +555,7 @@ static void commit(uint32_t now) {
     path_of("MUSIC/TUNES.IDX", path);
     f_unlink(path);
     f_rename(fresh, path);
+    console_sound_tunes_changed(); /* the wanted tune's size and CRC again */
   }
   path_of("CATALOG.BIN", path);
   path_of("CATALOG.NEW", fresh);
@@ -455,16 +574,58 @@ static bool fetch_want(const console_want_t *w) {
   if (!console_net_fetch(host, dest, w->size, w->crc)) return false;
   s_want = *w;
   s_get = GET_WANT;
+  s_dropped = false;
   return true;
 }
 
 /* The most wanted file the menu asked for this frame, not on the card and
  * not failed lately. */
+static bool on_its_way(const console_want_t *w, int slot) {
+  if (slot == 0) return s_get == GET_WANT && strcmp(s_want.path, w->path) == 0;
+  return s_get1 && strcmp(s_want1.path, w->path) == 0;
+}
+
 static bool serve_wants(uint32_t now) {
   for (int i = 0; i < s_nwants; i++) {
-    if (on_card(&s_wants[i]) || failed_lately(&s_wants[i], now)) continue;
+    if (on_its_way(&s_wants[i], 1) || console_sync_have(&s_wants[i], !s_wants[i].absent) ||
+        failed_lately(&s_wants[i], now)) {
+      continue;
+    }
     return fetch_want(&s_wants[i]);
   }
+  return false;
+}
+
+/* The second slot's file: the most wanted one not on its way in the first. */
+static void serve_second(uint32_t now) {
+  for (int i = 0; i < s_nwants; i++) {
+    const console_want_t *w = &s_wants[i];
+    if (on_its_way(w, 0) || console_sync_have(w, !w->absent) || failed_lately(w, now)) continue;
+    char host[48], dest[CONSOLE_PATH_MAX];
+    snprintf(host, sizeof host, "console/%s", w->path);
+    path_of(w->path, dest);
+    if (console_net_fetch_on(1, host, dest, w->size, w->crc)) {
+      s_want1 = *w;
+      s_get1 = true;
+      s_dropped1 = false;
+    }
+    return;
+  }
+}
+
+/* The second slot's file ended: as finished() does for a wanted file. */
+static bool finished_second(uint32_t now, console_fetch_t r, console_arrival_t *out) {
+  s_get1 = false;
+  if (r == CONSOLE_FETCH_DONE) {
+    mark_present(s_want1.path);
+    uint32_t id = path_id(s_want1.path);
+    if (id) console_recency_touch(&s_recency, id);
+    out->letter = -1;
+    snprintf(out->path, sizeof out->path, "%s", s_want1.path);
+    return true;
+  }
+  if (!s_dropped1) mark_failed(&s_want1, now);
+  s_dropped1 = false;
   return false;
 }
 
@@ -544,14 +705,55 @@ static void next_download(uint32_t now) {
   }
 }
 
+/* A wanted file whole and checked in its temporary file: the next download's
+ * request goes out first, then the file is renamed into place while the
+ * server answers, then its arrival is reported as before. A list is renamed
+ * first: its arrival reads it at once. */
+static bool finish_ready(uint32_t now, console_arrival_t *out) {
+  if (s_get != GET_WANT) return finished(now, console_net_complete(), out);
+  get_t got = s_get;
+  console_want_t was = s_want;
+  bool dropped = s_dropped;
+  mark_present(was.path); /* not chosen again while it is renamed */
+  s_get = GET_NONE;
+  next_download(now);
+  get_t next_get = s_get;
+  console_want_t next_want = s_want;
+  bool next_dropped = s_dropped;
+  s_get = got;
+  s_want = was;
+  s_dropped = dropped;
+  console_fetch_t r = console_net_complete();
+  if (r != CONSOLE_FETCH_DONE) forget_present(was.path);
+  bool arrived = finished(now, r, out);
+  s_get = next_get;
+  s_want = next_want;
+  s_dropped = next_dropped;
+  return arrived;
+}
+
 bool console_sync_poll(uint32_t now, console_arrival_t *out) {
   bool arrived = false;
   if (s_no_card) return false;
   if (s_get != GET_NONE) {
     console_fetch_t r = console_net_fetch_result();
-    if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) arrived = finished(now, r, out);
+    if (r == CONSOLE_FETCH_READY) {
+      arrived = finish_ready(now, out);
+    } else if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) {
+      arrived = finished(now, r, out);
+    }
   }
   if (s_get == GET_NONE) next_download(now);
+  /* The second slot: its file reported when this poll has not reported one
+   * already (one arrival a poll); a new one while the first fetches. */
+  if (s_get1 && !arrived) {
+    console_fetch_t r1 = console_net_fetch_result_on(1);
+    if (r1 == CONSOLE_FETCH_READY) r1 = console_net_complete_on(1);
+    if (r1 == CONSOLE_FETCH_DONE || r1 == CONSOLE_FETCH_FAILED) {
+      arrived = finished_second(now, r1, out);
+    }
+  }
+  if (!s_get1 && s_get == GET_WANT && console_net_state() == CONSOLE_NET_UP) serve_second(now);
   if (console_sync_low_space()) removal_step();
   if (s_recency_due || (s_recency.dirty && now - s_saved_at >= SAVE_EVERY_MS)) {
     save_recency(now);
@@ -569,14 +771,25 @@ void console_sync_wants(const console_want_t *wants, int n) {
 }
 
 void console_sync_drop(const char *prefix) {
-  if (s_get == GET_WANT && strncmp(s_want.path, prefix, strlen(prefix)) == 0) {
+  /* Asked once a download: it stops when its answer begins. */
+  if (s_get == GET_WANT && !s_dropped && strncmp(s_want.path, prefix, strlen(prefix)) == 0) {
     DPRINTF("sync: dropping %s\n", s_want.path);
     s_dropped = true;
     console_net_cancel();
   }
+  if (s_get1 && !s_dropped1 && strncmp(s_want1.path, prefix, strlen(prefix)) == 0) {
+    DPRINTF("sync: dropping %s\n", s_want1.path);
+    s_dropped1 = true;
+    console_net_cancel_on(1);
+  }
 }
 
-const char *console_sync_fetching(void) { return s_get == GET_WANT ? s_want.path : ""; }
+const char *console_sync_fetching(void) { return console_sync_fetching_on(0); }
+
+const char *console_sync_fetching_on(int slot) {
+  if (slot == 0) return s_get == GET_WANT ? s_want.path : "";
+  return s_get1 ? s_want1.path : "";
+}
 
 bool console_sync_card_full(void) { return s_card_full; }
 
@@ -593,7 +806,7 @@ bool console_sync_busy(void) {
 const char *console_sync_status(void) {
   if (s_no_card) return "No SD card: insert one and restart";
   if (s_card_full) return "The card is full: free some space";
-  return s_state == SYNC_OUTDATED ? "Update md-console for new games" : NULL;
+  return s_state == SYNC_OUTDATED ? "Update the firmware for new games" : NULL;
 }
 
 bool console_sync_extra(const char *host_path, const char *dest) {

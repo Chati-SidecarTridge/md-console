@@ -70,6 +70,9 @@ typedef struct CommandCallbackNode {
  * 4-byte aligned; before chandler_init(). */
 #define CHANDLER_MEMORY_BYTES (3 * sizeof(TransmissionProtocol))
 void chandler_setMemory(void *memory);
+/* md-console: a function every ROM3 word goes to first, as captured,
+ * before the protocol's parser (the launch image's own signals). */
+void chandler_setSampleHook(void (*hook)(uint16_t sample));
 
 void chandler_init();
 void __not_in_flash_func(chandler_loop)();

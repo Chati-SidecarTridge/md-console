@@ -42,6 +42,10 @@ bool st_session_consume_boot(void);
 uint8_t st_session_machine(void);
 uint16_t st_session_tos_version(void);
 
+/* TOS's country from the last hello (the ROM header's os_conf >> 1: 0 USA,
+ * 1 Germany, 2 France, 3 UK, 7 Swiss French, 8 Swiss German...). */
+uint8_t st_session_country(void);
+
 /* What the ST reported having after the last hello (CART_ST_FEATURE_*:
  * a blitter); 0 until it has. */
 uint8_t st_session_features(void);

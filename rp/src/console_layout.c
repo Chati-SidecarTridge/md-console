@@ -76,3 +76,12 @@ void console_fade_in(uint16_t pal[16], const uint16_t target[16]) {
   }
   pal[15] = target[15];
 }
+
+int console_ahead_letters(int li, const int *counts, int letters, int n, int dir, int *out) {
+  int got = 0;
+  int step = dir < 0 ? -1 : 1;
+  for (int i = li + step; i >= 0 && i < letters && got < n; i += step) {
+    if (counts[i] > 0) out[got++] = i;
+  }
+  return got;
+}

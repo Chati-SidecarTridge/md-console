@@ -155,3 +155,37 @@ unsigned console_input_poll(console_input_t *in, uint32_t now_ms,
   }
   return n;
 }
+
+char console_key_row(uint8_t scancode, uint8_t country) {
+  /* The letters by their place on a QWERTY keyboard, from scancode $10. */
+  static const char k_qwerty[0x33 - 0x10] = {
+      'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 0,   0,   0,   0,   'A', 'S', 'D',
+      'F', 'G', 'H', 'J', 'K', 'L', 0,   0,   0,   0,   0,   'Z', 'X', 'C', 'V', 'B', 'N', 'M'};
+  if (scancode >= 0x02 && scancode <= 0x0B) return '0'; /* 1..9, 0 */
+  bool qwertz = country == CONSOLE_COUNTRY_GERMANY || country == CONSOLE_COUNTRY_SWISS_GERMAN ||
+                country == CONSOLE_COUNTRY_SWISS_FRENCH;
+  bool azerty = country == CONSOLE_COUNTRY_FRANCE;
+  if (qwertz && scancode == 0x15) return 'Z';
+  if (qwertz && scancode == 0x2C) return 'Y';
+  if (azerty) {
+    switch (scancode) {
+      case 0x10: return 'A';
+      case 0x11: return 'Z';
+      case 0x1E: return 'Q';
+      case 0x2C: return 'W';
+      case 0x27: return 'M';
+      case 0x32: return 0; /* the comma */
+      default: break;
+    }
+  }
+  if (scancode < 0x10 || scancode >= 0x33) return 0;
+  return k_qwerty[scancode - 0x10];
+}
+
+char console_key_char(uint8_t scancode, uint8_t country) {
+  if (scancode >= 0x02 && scancode <= 0x0A) return (char)('1' + scancode - 0x02);
+  if (scancode == 0x0B) return '0';
+  if (scancode == CONSOLE_SCAN_FIRE) return ' ';
+  char c = console_key_row(scancode, country);
+  return c >= 'A' ? c : 0;
+}

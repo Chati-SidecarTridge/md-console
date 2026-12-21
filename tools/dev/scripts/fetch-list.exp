@@ -1,13 +1,12 @@
-# A letter's list fetched from the content host while the menu runs (run with
-# a card without console/INDEX/Q.IDX, and tools/dev/content_server.py on this
-# computer's port 8080, which the device sees at 10.0.2.2). The Wi-Fi joins,
-# Q's index arrives on the card and the menu counts it; Q then browses.
-# The join and the fetch race the ST's hello, so only the file's arrival is
-# expected after it.
+# A letter's list fetched from the published host while the menu runs (run
+# with a card without console/INDEX/Q.IDX, such as a copy of the sample). The
+# Wi-Fi joins, Q's index arrives on the card and the menu counts it; Q then
+# browses. The join and the fetch race the ST's hello, so only the file's
+# arrival is expected after it.
 expect hello ST hello #1: machine
 expect session menu: new ST session
 expect fetched net: fetched /console/INDEX/Q.NEW, [0-9]+ bytes
-expect arrived menu: the list of Q arrived, 8 games
+expect arrived menu: the list of Q arrived, [0-9]+ games
 sleep 1
 # sixteen letters down from A: Q, now with its games
 key down

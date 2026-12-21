@@ -969,6 +969,173 @@ def cmd_counters(args: argparse.Namespace) -> int:
         return 0
 
 
+# console_net_times_t (rp/src/include/console_net.h), word by word.
+DOWNLOAD_FIELDS = ("files", "startUs", "headersUs", "bodyUs", "seenUs",
+                   "closeUs", "renameUs", "gapUs", "gaps", "checkUs",
+                   "checks", "bytes")
+DOWNLOAD_PHASES = (("startUs", "start"), ("headersUs", "headers"),
+                   ("bodyUs", "body"), ("seenUs", "seen"),
+                   ("closeUs", "close"), ("renameUs", "rename"))
+
+
+def downloads_summary(v: dict[str, int]) -> str:
+    """Per-file averages of a span of console_net_times_t."""
+    files = v["files"]
+    if files == 0:
+        return "no file fetched"
+    each = sum(v[f] for f, _ in DOWNLOAD_PHASES) / files / 1000
+    parts = ", ".join(f"{label} {v[f] / files / 1000:.1f}"
+                      for f, label in DOWNLOAD_PHASES)
+    line = (f"{files} files, {v['bytes'] // files} B each, {each:.1f} ms each: "
+            f"{parts} ms")
+    if v["gaps"]:
+        line += f"; gap {v['gapUs'] / v['gaps'] / 1000:.1f} ms ({v['gaps']})"
+    if v["checks"]:
+        line += (f"; card check {v['checkUs'] / v['checks']:.0f} us "
+                 f"({v['checks']}, {v['checks'] / files:.1f} a file)")
+    return line
+
+
+def cmd_downloads(args: argparse.Namespace) -> int:
+    """Where a downloaded file's time goes (consoleNetTimes), averaged per
+    file: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleNetTimes")
+    if "consoleNetTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleNetTimes")
+    base = sym["consoleNetTimes"][0]
+    addrs = [base + 4 * i for i in range(len(DOWNLOAD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(DOWNLOAD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + downloads_summary(prev),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["files"] < prev["files"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in DOWNLOAD_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in DOWNLOAD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + downloads_summary(span), flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+FRAME_FIELDS = ("passes", "loopUs", "menuUs", "wantsUs", "walkUs", "syncUs",
+                "publishUs", "netUs", "soundUs", "longestUs", "aheadUs",
+                "searchUs", "listUs", "over20", "over40", "over60", "over100",
+                "over200")
+
+
+def frames_summary(v: dict[str, int], seconds: float | None) -> str:
+    """Per-pass averages of a span of console_frame_times_t: the menu split
+    into what to fetch (the walk apart), the cache's poll, the publish and the
+    rest (drawing, the controls, pictures); then the network and the sound."""
+    passes = v["passes"]
+    if passes == 0:
+        return "no pass"
+    def ms(f: str) -> float:
+        return v[f] / passes / 1000
+    rest = ms("menuUs") - ms("wantsUs") - ms("syncUs") - ms("publishUs")
+    line = (f"{passes} passes" +
+            (f" ({passes / seconds:.1f}/s)" if seconds else "") +
+            f", {ms('loopUs'):.1f} ms each: menu {ms('menuUs'):.1f} "
+            f"(wants {ms('wantsUs'):.1f}: ahead {ms('aheadUs'):.1f}, "
+            f"search {ms('searchUs'):.1f}, list {ms('listUs'):.1f} "
+            f"with walk {ms('walkUs'):.1f}, the rest "
+            f"{ms('wantsUs') - ms('aheadUs') - ms('searchUs') - ms('listUs'):.1f}; "
+            f"sync {ms('syncUs'):.1f}; publish {ms('publishUs'):.1f}; "
+            f"rest {rest:.1f}), net {ms('netUs'):.1f}, sound {ms('soundUs'):.1f}, "
+            f"other {ms('loopUs') - ms('menuUs') - ms('netUs') - ms('soundUs'):.1f} ms"
+            f"; passes over 20/40/60/100/200 ms: {v['over20']}/{v['over40']}/"
+            f"{v['over60']}/{v['over100']}/{v['over200']}")
+    return line
+
+
+def cmd_frames(args: argparse.Namespace) -> int:
+    """Where the main loop's time goes (consoleFrameTimes), averaged per
+    pass: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleFrameTimes")
+    if "consoleFrameTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleFrameTimes")
+    base = sym["consoleFrameTimes"][0]
+    addrs = [base + 4 * i for i in range(len(FRAME_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(FRAME_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + frames_summary(prev, None) +
+          f"; longest pass {prev['longestUs'] / 1000:.1f} ms", flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["passes"] < prev["passes"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in FRAME_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in FRAME_FIELDS}
+            print(time.strftime("%H:%M:%S ") + frames_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+CARD_FIELDS = ("reads", "readSectors", "readUs", "writes", "writeSectors",
+               "writeUs")
+
+
+def card_summary(v: dict[str, int], seconds: float | None) -> str:
+    """A span of sdcardTraffic: FatFs's reads and writes, their sectors and
+    time, per second over a span."""
+    per = f" a second" if seconds else ""
+    k = seconds or 1
+    def part(op: str) -> str:
+        n, sec, us = v[op + "s"], v[op + "Sectors"], v[op + "Us"]
+        each = f", {us / n / 1000:.2f} ms each, {us / sec:.0f} us a sector" if n else ""
+        return (f"{op}s {n / k:.0f}{per} ({sec / k:.0f} sectors, "
+                f"{us / k / 1000:.0f} ms{each})")
+    return part("read") + "; " + part("write")
+
+
+def cmd_card(args: argparse.Namespace) -> int:
+    """The card's traffic (sdcardTraffic): since boot, or with --watch per
+    second over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "sdcardTraffic")
+    if "sdcardTraffic" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no sdcardTraffic")
+    base = sym["sdcardTraffic"][0]
+    addrs = [base + 4 * i for i in range(len(CARD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(CARD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + card_summary(prev, None),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in CARD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + card_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def ikbd_log_summary(samples: list[int], missed: int) -> str:
     """What a recording holds, and the ST's byte counts checked against the
     IKBD bytes between them. A gap in the recording restarts the check."""
@@ -1470,6 +1637,27 @@ def build_parser() -> argparse.ArgumentParser:
     cn.add_argument("--watch", type=float, metavar="SECONDS",
                     help="print what changed every SECONDS until Ctrl-C")
     cn.set_defaults(func=cmd_counters)
+
+    dl = sub.add_parser("downloads", help="where a downloaded file's time "
+                        "goes, per file, without halting")
+    dl.add_argument("--elf")
+    dl.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the files of each SECONDS until Ctrl-C")
+    dl.set_defaults(func=cmd_downloads)
+
+    fr = sub.add_parser("frames", help="where the main loop's time goes, per "
+                        "pass, without halting")
+    fr.add_argument("--elf")
+    fr.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the passes of each SECONDS until Ctrl-C")
+    fr.set_defaults(func=cmd_frames)
+
+    cd = sub.add_parser("card", help="the card's reads and writes, without "
+                        "halting")
+    cd.add_argument("--elf")
+    cd.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="per second over each SECONDS until Ctrl-C")
+    cd.set_defaults(func=cmd_card)
 
     il = sub.add_parser("ikbd-log", help="record the IKBD decoder's input "
                         "(debug builds)")

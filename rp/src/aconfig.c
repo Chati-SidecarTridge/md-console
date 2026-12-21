@@ -11,6 +11,7 @@ static const SettingsConfigEntry defaultEntries[] = {
     {ACONFIG_PARAM_MUSIC, SETTINGS_TYPE_BOOL, "true"},
     {ACONFIG_PARAM_HOST, SETTINGS_TYPE_STRING, ACONFIG_HOST_DEFAULT},
     {ACONFIG_PARAM_CACHE_FREE, SETTINGS_TYPE_INT, "64"},
+    {ACONFIG_PARAM_PREFETCH, SETTINGS_TYPE_INT, "3"},
     /* The floppy, as the collection's tests ran it: enabled, booting, XBIOS
      * trap on, drive B empty. A launch fills the drive A slots in RAM. */
     {ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED, SETTINGS_TYPE_BOOL, "true"},

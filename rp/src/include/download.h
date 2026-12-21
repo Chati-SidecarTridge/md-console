@@ -22,6 +22,10 @@
 #include "network.h"
 #include "urlparse.h"
 
+// Downloads that can be on their way at once, each its own state
+// (download_use()).
+#define DOWNLOAD_SLOTS 2
+
 #define DOWNLOAD_BUFFLINE_SIZE 256
 #define DOWNLOAD_FILENAME_SIZE 64
 #define DOWNLOAD_HOSTNAME_SIZE 128
@@ -147,6 +151,21 @@ download_err_t download_finish(void);
 download_err_t download_confirm(void);
 
 /**
+ * @brief The temporary file of the download started last (tmp.download and
+ * tmp1.download take turns, a download each): after download_finish(), the
+ * caller may rename it itself later, while the next download writes the
+ * other one.
+ */
+void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]);
+
+/**
+ * @brief Chooses the download the other calls act on, 0 to DOWNLOAD_SLOTS - 1;
+ * its state is taken from the heap the first time. False when the slot is
+ * out of range or there is no room. Call download_use(0) before any other.
+ */
+bool download_use(int slot);
+
+/**
  * @brief Retrieves the current status of the download process.
  *
  * @return The current download_status_t representing the state.
@@ -198,9 +217,10 @@ void download_cancel(void);
 
 /**
  * @brief How long download_poll() may spend writing the body to the card in
- * one call, in microseconds: whole pieces of two sectors until the budget is
- * spent, at least one when one is ready, the network polled between them.
- * 0, the default, writes one piece per call.
+ * one call, in microseconds: whole pieces of two sectors while the next one's
+ * expected cost (the recent pieces') fits, the network polled between them;
+ * none when none fits, but never more than 100 ms without one. 5 ms by
+ * default.
  */
 void download_setWriteBudget(uint32_t us);
 
@@ -211,6 +231,8 @@ typedef struct {
   uint32_t writes;         // f_write calls
   uint32_t writeUs;        // spent in them
   uint32_t longestWriteUs; // the longest one
+  uint32_t headersAt;      // time_us_32() when the 2xx headers came, 0 before
+  uint32_t doneAt;         // time_us_32() when the last byte came, 0 before
 } download_stats_t;
 
 /**
