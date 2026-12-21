@@ -5,7 +5,7 @@
 
 SHOT.png is a screenshot of the ST's 320x200 picture at any whole scale (tools/dev/hatari_run.py
 takes them without borders); PICTURE.PIC is a picture in tools/make_sample.py's format. Screen rows
-A..B-1 (default 0:78) are compared with the picture's rows from R (default 30: the menu's hero shows
+A..B-1 (default 0:78) are compared with the picture's rows from R (default 0: the menu's hero shows
 the picture's rows 30..149 on screen rows 0..119), each pixel's colour reduced to the ST's 3 bits a
 channel. Prints the mismatches and exits 1 if there are any. Standard library only.
 """
@@ -22,7 +22,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("shot", type=Path)
     ap.add_argument("pic", type=Path)
-    ap.add_argument("--pic-row", type=int, default=30)
+    ap.add_argument("--pic-row", type=int, default=0)
     ap.add_argument("--screen-rows", default="0:78")
     args = ap.parse_args()
     a, b = (int(v) for v in args.screen_rows.split(":"))

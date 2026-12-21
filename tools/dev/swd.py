@@ -481,6 +481,71 @@ def matching_elf(explicit: str | None) -> str:
     raise SwdError("no cached ELF matches the RP's build ID: pass --elf")
 
 
+def quiet_card(elf: str | None = None) -> str | None:
+    """Ask md-console to leave the card alone before the RP is stopped or
+    restarted (a flash, a halt, a reset): it stops its downloads, their files
+    closed, and answers in consoleQuietAck. A halt in the middle of a card
+    write once left a card that would not mount. Returns the ELF it was asked
+    through, for unquiet_card(), or None when the running image is unknown or
+    has no such flag (then nothing was asked: a warning says so)."""
+    try:
+        elf = elf or matching_elf(None)
+    except SwdError:
+        print("warning: the RP's image is unknown: the card was not asked to go quiet",
+              file=sys.stderr)
+        return None
+    sym = elf_symbols(elf, "consoleQuiet", "consoleQuietAck")
+    if "consoleQuiet" not in sym or "consoleQuietAck" not in sym:
+        print("warning: this image has no quiet flag: the card was not asked to go quiet",
+              file=sys.stderr)
+        return None
+    quiet, ack = sym["consoleQuiet"][0], sym["consoleQuietAck"][0]
+    openocd(f"targets {CORES[0]}", f"mww 0x{quiet:08x} 1")
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if read_words([ack])[0] == 1:
+            print("the card is quiet")
+            return elf
+        time.sleep(0.1)
+    raise SwdError("md-console did not leave the card alone within 5 s: the RP is not "
+                   "stopped (its card may be busy)")
+
+
+def unquiet_card(elf: str | None) -> None:
+    """md-console back to its card after quiet_card(), the RP still running."""
+    if not elf:
+        return
+    sym = elf_symbols(elf, "consoleQuiet", "consoleQuietAck")
+    openocd(f"targets {CORES[0]}", f"mww 0x{sym['consoleQuietAck'][0]:08x} 0",
+            f"mww 0x{sym['consoleQuiet'][0]:08x} 0")
+
+
+def cmd_quiet(args: argparse.Namespace) -> int:
+    if args.resume:
+        unquiet_card(matching_elf(args.elf))
+        print("md-console back to its card")
+        return 0
+    quiet_card(args.elf)  # an unknown image only warns; no answer is an error
+    return 0
+
+
+def halting(fn):
+    """A command that halts the RP and lets it go again: the card left alone
+    for the halt, md-console back to it after."""
+    def run(args: argparse.Namespace) -> int:
+        elf = quiet_card(getattr(args, "elf", None))
+        try:
+            return fn(args)
+        finally:
+            unquiet_card(elf)
+    return run
+
+
+def cmd_fb_safe(args: argparse.Namespace) -> int:
+    """fb with --now reads as the RP runs; without it, it halts the RP."""
+    return cmd_fb(args) if args.now else halting(cmd_fb)(args)
+
+
 def cartridge_window(elf: str) -> int:
     base = elf_symbols(elf, "__rom_in_ram_start__").get("__rom_in_ram_start__")
     if not base:
@@ -1384,6 +1449,8 @@ def cmd_gdb(args: argparse.Namespace) -> int:
 
 
 def cmd_select(args: argparse.Namespace) -> int:
+    if args.press != "release":
+        quiet_card()  # a press restarts the RP
     defs = include_defines()
     gpio = defs["SELECT_GPIO"]
     ctrl = IO_BANK0 + 4 + 8 * gpio
@@ -1578,6 +1645,7 @@ def quiesce_commands() -> list[str]:
 
 
 def cmd_program(args: argparse.Namespace) -> int:
+    quiet_card()  # the running image's card left alone before the flash
     # Not OpenOCD's `program`: it resets with OpenOCD's own sequence first,
     # which leaves DMA running (see quiesce_commands) and touches core 1.
     out = openocd(*quiesce_commands(), f"flash write_image erase {args.elf}",
@@ -1592,6 +1660,7 @@ def cmd_program(args: argparse.Namespace) -> int:
 
 
 def cmd_reset(args: argparse.Namespace) -> int:
+    quiet_card()
     chip_reset()
     print("chip reset (watchdog-style, both cores together)")
     return 0
@@ -1645,6 +1714,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the files of each SECONDS until Ctrl-C")
     dl.set_defaults(func=cmd_downloads)
 
+    qt = sub.add_parser("quiet", help="ask md-console to leave the card alone before a "
+                        "halt or a restart (--resume: back to it)")
+    qt.add_argument("--elf")
+    qt.add_argument("--resume", action="store_true")
+    qt.set_defaults(func=cmd_quiet)
+
     fr = sub.add_parser("frames", help="where the main loop's time goes, per "
                         "pass, without halting")
     fr.add_argument("--elf")
@@ -1682,7 +1757,7 @@ def build_parser() -> argparse.ArgumentParser:
     fbp.add_argument("--now", action="store_true",
                      help="do not wait for a published frame")
     fbp.add_argument("--scale", type=int, default=2)
-    fbp.set_defaults(func=cmd_fb)
+    fbp.set_defaults(func=cmd_fb_safe)
 
     sh = sub.add_parser("shared", help="the cartridge window's shared block")
     sh.add_argument("--elf")
@@ -1733,7 +1808,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run the scripts' breakpoints for this long, then "
                     "resume and detach")
     gd.add_argument("--elf")
-    gd.set_defaults(func=cmd_gdb)
+    gd.set_defaults(func=halting(cmd_gdb))
 
     se = sub.add_parser("select", help="press the SELECT button")
     se.add_argument("press", choices=("short", "long", "release"))
@@ -1749,7 +1824,7 @@ def build_parser() -> argparse.ArgumentParser:
     pm = sub.add_parser("postmortem", help="halt, dump backtraces, resume")
     pm.add_argument("--elf")
     pm.add_argument("--leave-halted", action="store_true")
-    pm.set_defaults(func=cmd_postmortem)
+    pm.set_defaults(func=halting(cmd_postmortem))
 
     return p
 

@@ -184,6 +184,7 @@ static void make_parents(const char *path) {
 }
 
 volatile console_net_times_t consoleNetTimes;
+volatile uint32_t consoleQuiet, consoleQuietAck;
 static uint32_t s_ended_us;   /* the last file's end, 0 before the first */
 static uint32_t s_checks_at;  /* consoleNetTimes.checks at the last file's end */
 

@@ -187,6 +187,15 @@ void emul_start() {
   //      screen page once per VBL.
   DPRINTF("Entering main loop\n");
   while (true) {
+    if (consoleQuiet) { /* the probe is about to stop or restart the RP */
+      if (!consoleQuietAck) {
+        console_net_stop(); /* a download stopped, its file closed */
+        consoleQuietAck = 1;
+        DPRINTF("quiet: the card is left alone for the probe\n");
+      }
+      fb_pump_rom3();
+      continue;
+    }
     uint32_t t0 = time_us_32();
     fb_pump_rom3();  /* drains ROM3 ring -> IKBD demux + VBL frame-sync */
     devhooks_poll(); /* debug builds: keys from the host */
