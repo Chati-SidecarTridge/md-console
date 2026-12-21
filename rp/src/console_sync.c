@@ -301,13 +301,14 @@ void console_sync_mark_walked(void) {
   DPRINTF("sync: the card holds catalogue %lu whole\n", (unsigned long)serial);
 }
 
-/* Where the walk got to: WALK.BIN holds the catalogue's serial and the
- * letter the walk reached, written as it enters each letter, so a new start
+/* Where the walk got to: WALK.BIN holds the catalogue's serial, the letter
+ * and the game the walk reached, written at each new letter and tile page
+ * (8 games), so a new start
  * (a power-on, the way back from a game) goes on from there instead of
  * checking the letters already on the card again from the first. */
-bool console_sync_walk_letter(int *letter) {
+bool console_sync_walk_letter(int *letter, int *game) {
   char path[CONSOLE_PATH_MAX];
-  uint8_t b[5];
+  uint8_t b[7];
   uint32_t serial, mark;
   UINT got = 0;
   FIL f;
@@ -319,18 +320,21 @@ bool console_sync_walk_letter(int *letter) {
   memcpy(&mark, b, sizeof mark);
   if (got != sizeof b || mark != serial || b[4] >= CONSOLE_LETTERS_MAX) return false;
   *letter = b[4];
+  *game = b[5] | b[6] << 8;
   return true;
 }
 
-void console_sync_save_walk_letter(int letter) {
+void console_sync_save_walk(int letter, int game) {
   char path[CONSOLE_PATH_MAX];
-  uint8_t b[5];
+  uint8_t b[7];
   uint32_t serial;
   UINT put = 0;
   FIL f;
   if (letter < 0 || letter >= CONSOLE_LETTERS_MAX || !console_catalog_serial(&serial)) return;
   memcpy(b, &serial, sizeof serial);
   b[4] = (uint8_t)letter;
+  b[5] = (uint8_t)game;
+  b[6] = (uint8_t)(game >> 8);
   path_of("WALK.BIN", path);
   if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
   f_write(&f, b, sizeof b, &put);

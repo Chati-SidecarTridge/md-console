@@ -1813,6 +1813,7 @@ static struct {
   int file;         /* its next file, an index in k_bg_files */
   bool checked;     /* that file asked of the card */
   bool through;     /* the cursor has gone round: the lap ends with the queue */
+  int walked, total; /* games walked this lap, and the catalogue's */
   int nq;           /* missing files found ahead, offered in order */
   ahead_t game;
 } s_bg;
@@ -1828,20 +1829,30 @@ static void restart_background(void) {
   memset(&s_bg, 0, sizeof s_bg);
 }
 
-static void background_next_game(void) {
+/* On to the next game; `walked` when the one left was walked (not a letter
+ * skipped for having none). The lap ends once it has walked as many games
+ * as the catalogue holds, wherever it started. Where it is goes to the card
+ * at every tile page (8 games) and every new letter (WALK.BIN), so a new
+ * start goes on within a page of it. */
+static void background_step(bool walked) {
   s_bg.loaded = false;
   s_bg.file = 0;
   s_bg.checked = false;
-  if (++s_bg.k < (s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0)) return;
+  if (walked && ++s_bg.walked >= s_bg.total) {
+    s_bg.through = true; /* the lap ends once its queue is settled */
+    return;
+  }
+  if (++s_bg.k < (s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0)) {
+    if (s_bg.k % (int)CONSOLE_TILES_A_PAGE == 0) console_sync_save_walk(s_bg.li, s_bg.k);
+    return;
+  }
   s_bg.k = 0;
   s_bg.li = (s_bg.li + 1) % CONSOLE_LETTERS;
-  if (s_bg.li == s_bg.first_li) {
-    s_bg.through = true; /* the lap ends once its queue is settled */
-  } else {
-    console_sync_save_walk_letter(s_bg.li);
-    DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
-  }
+  console_sync_save_walk(s_bg.li, 0);
+  DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
 }
+
+static void background_next_game(void) { background_step(true); }
 
 /* The queue settled: a file that arrived leaves it, one that failed too
  * (and the lap leaves no mark); the others are offered, in order. */
@@ -1885,19 +1896,26 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       DPRINTF("menu: background not needed, the card holds the catalogue whole\n");
       return;
     }
-    /* From where the last walk got to (WALK.BIN), or else the letter in
-     * view; the lap ends when it comes round to its first letter. */
-    int from;
-    bool resumed = console_sync_walk_letter(&from) && from < CONSOLE_LETTERS;
-    if (!resumed) from = s_li == READY_ROW ? 0 : s_li;
+    /* From where the last walk got to (WALK.BIN), or else the start of the
+     * letter in view; a lap walks every game once, wherever it starts. */
+    int from, at = 0;
+    bool resumed = console_sync_walk_letter(&from, &at) && from < CONSOLE_LETTERS &&
+                   at >= 0 && at < (s_counts[from] > 0 ? s_counts[from] : 0);
+    if (!resumed) {
+      from = s_li == READY_ROW ? 0 : s_li;
+      at = 0;
+    }
     s_bg.first_li = s_bg.li = from;
-    DPRINTF("menu: background from %c%s\n", console_rail_letter(s_bg.li),
+    s_bg.k = at;
+    for (int i = 0; i < CONSOLE_LETTERS; i++) s_bg.total += s_counts[i] > 0 ? s_counts[i] : 0;
+    DPRINTF("menu: background from %c %d%s\n", console_rail_letter(s_bg.li), at,
             resumed ? ", where the last walk got to" : "");
+    if (s_bg.total == 0) s_bg.through = true;
   }
   for (int guard = 0; guard < CONSOLE_LETTERS && s_counts[s_bg.li] <= 0 && !s_bg.through;
        guard++) {
     s_bg.k = s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0; /* past its end */
-    background_next_game();
+    background_step(false); /* a letter without games: nothing walked */
   }
   if (s_bg.through) return;
   if (!s_bg.loaded) { /* one record a frame */
