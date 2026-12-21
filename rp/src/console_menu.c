@@ -1796,8 +1796,16 @@ static struct {
   bool loaded;      /* its record read */
   int file;         /* its next file, an index in k_bg_files */
   bool checked;     /* that file asked of the card */
+  bool through;     /* the cursor has gone round: the lap ends with the queue */
+  int nq;           /* missing files found ahead, offered in order */
   ahead_t game;
 } s_bg;
+/* The walk's look-ahead: missing files it found and offers until they arrive
+ * or fail, so the next one is known when a download ends and its request can
+ * go out before the last file's rename (console_sync's finish_ready()). On
+ * the heap, taken once: the debug build has no static room for it. */
+#define BG_QUEUE 2
+static console_want_t *s_bg_queue;
 
 /* The walk starts over (a new list, a new catalogue): from the letter in view. */
 static void restart_background(void) {
@@ -1812,18 +1820,47 @@ static void background_next_game(void) {
   s_bg.k = 0;
   s_bg.li = (s_bg.li + 1) % CONSOLE_LETTERS;
   if (s_bg.li == s_bg.first_li) {
-    s_bg.done = true;
-    DPRINTF("menu: background done%s\n",
-            s_bg.missed ? ", some files failed" : ", every game's files on the card");
-    if (!s_bg.missed) console_sync_mark_walked();
+    s_bg.through = true; /* the lap ends once its queue is settled */
   } else {
     DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
   }
 }
 
+/* The queue settled: a file that arrived leaves it, one that failed too
+ * (and the lap leaves no mark); the others are offered, in order. */
+static void background_queue(console_want_t *w, int *n, uint32_t now) {
+  int kept = 0;
+  for (int i = 0; i < s_bg.nq; i++) {
+    console_want_t *e = &s_bg_queue[i];
+    if (console_sync_have(e, false)) continue;
+    if (console_sync_failed(e->path, now)) {
+      s_bg.missed = true;
+      continue;
+    }
+    if (kept != i) s_bg_queue[kept] = *e;
+    want_absent(w, n, &s_bg_queue[kept]);
+    kept++;
+  }
+  s_bg.nq = kept;
+}
+
 static void background_wants(console_want_t *w, int *n, uint32_t now) {
   if (s_bg.done || *n >= CONSOLE_WANTS_MAX || !console_sync_room_to_fill()) return;
   if (console_sync_busy()) return; /* the lists first: the walk needs them all */
+  if (s_bg_queue == NULL) {
+    s_bg_queue = malloc(BG_QUEUE * sizeof *s_bg_queue);
+    if (s_bg_queue == NULL) return; /* tried again next frame */
+  }
+  background_queue(w, n, now);
+  if (s_bg.through) {
+    if (s_bg.nq > 0) return;
+    s_bg.done = true;
+    DPRINTF("menu: background done%s\n",
+            s_bg.missed ? ", some files failed" : ", every game's files on the card");
+    if (!s_bg.missed) console_sync_mark_walked();
+    return;
+  }
+  if (s_bg.nq >= BG_QUEUE) return; /* enough found ahead */
   if (!s_bg.started) {
     s_bg.started = true;
     if (console_sync_walked()) {
@@ -1834,11 +1871,12 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
     s_bg.first_li = s_bg.li = s_li == READY_ROW ? 0 : s_li;
     DPRINTF("menu: background from %c\n", console_rail_letter(s_bg.li));
   }
-  for (int guard = 0; guard < CONSOLE_LETTERS && s_counts[s_bg.li] <= 0 && !s_bg.done; guard++) {
+  for (int guard = 0; guard < CONSOLE_LETTERS && s_counts[s_bg.li] <= 0 && !s_bg.through;
+       guard++) {
     s_bg.k = s_counts[s_bg.li] > 0 ? s_counts[s_bg.li] : 0; /* past its end */
     background_next_game();
   }
-  if (s_bg.done) return;
+  if (s_bg.through) return;
   if (!s_bg.loaded) { /* one record a frame */
     console_game_t rec;
     memset(&s_bg.game, 0, sizeof s_bg.game);
@@ -1870,21 +1908,18 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       s_bg.checked = false;
       continue;
     }
-    if (!s_bg.checked) { /* one card check a frame */
-      s_bg.checked = true;
-      if (console_sync_have(&x, true)) {
-        s_bg.file++;
-        s_bg.checked = false;
-      }
+    /* One card check a frame: a missing file joins the queue (offered from
+     * now on), and the cursor goes on to the next. */
+    s_bg.file++;
+    s_bg.checked = false;
+    if (console_sync_failed(x.path, now)) {
+      s_bg.missed = true;
       return;
     }
-    if (!console_sync_have(&x, false) && console_sync_failed(x.path, now)) s_bg.missed = true;
-    if (console_sync_have(&x, false) || console_sync_failed(x.path, now)) {
-      s_bg.file++; /* it arrived, or it failed: on to the next */
-      s_bg.checked = false;
-      continue;
+    if (!console_sync_have(&x, true)) {
+      s_bg_queue[s_bg.nq++] = x;
+      want_absent(w, n, &x);
     }
-    want_absent(w, n, &x);
     return;
   }
   background_next_game();

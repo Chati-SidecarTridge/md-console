@@ -152,8 +152,9 @@ time, per second with `--watch`.
 
 `downloads` reads md-console's `consoleNetTimes` (`console_net.h`), release builds included, and
 prints its sums per file: the fetch's start (the file opened, the request sent), the wait for
-the headers, the body, the main loop noticing the last byte, the close, the rename, the gap to the
-next file (gaps under a second) and the card checks (`f_stat`s of files the cache may lack); since
+the headers, the body, the main loop noticing the last byte, the close, the rename (from the close to the
+file under its name: the next file's request goes out first, so it holds that too), the gap from
+the last byte to the next file's request (gaps under a second) and the card checks (`f_stat`s of files the cache may lack); since
 boot, or with `--watch SECONDS` over each span. Debug builds log the same for every file (`net:
 N us, K KB/s, start ..., headers ..., body ..., seen ..., close ..., rename ..., gap ...; W
 writes, U us, longest L us; C card checks`).
