@@ -1450,10 +1450,22 @@ static const char *const k_hints[] = {
 static int s_hint = -1;
 
 /* The line's text now: a hint, or the network's state every other turn. */
+/* The hints' turns count from when the line became free (the tune's credit
+ * or a card problem had it), so the first hint after them gets its full
+ * time, and they go on from the next hint. */
+static bool s_hint_on;
+static uint32_t s_hint_from;
+static int s_hint_base;
+
 static const char *hint_or(const char *net, uint32_t now) {
-  uint32_t turn = now / HINT_MS;
+  if (!s_hint_on) {
+    s_hint_on = true;
+    s_hint_from = now;
+    s_hint_base = s_hint + 1;
+  }
+  uint32_t turn = (now - s_hint_from) / HINT_MS;
   if (net && turn % 2u == 0) return net;
-  int k = (int)((net ? turn / 2u : turn) % HINTS);
+  int k = (int)((s_hint_base + (int)(net ? turn / 2u : turn)) % HINTS);
   if (k != s_hint) {
     s_hint = k;
     DPRINTF("menu: hint %d\n", k + 1);
@@ -1479,8 +1491,10 @@ static void draw(void) {
   if (!net || card_problem) net = card ? card : net;
   char line[64], text[80];
   if (card_problem) {
+    s_hint_on = false;
     snprintf(text, sizeof text, "%s", net);
   } else if (credit) {
+    s_hint_on = false;
     snprintf(text, sizeof text, "Music: %s", credit);
   } else {
     snprintf(text, sizeof text, "%s", hint_or(net, now_ms()));
