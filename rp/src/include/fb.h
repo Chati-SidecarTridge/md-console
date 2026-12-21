@@ -124,6 +124,12 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece);
  *         for an on-screen timing readout. */
 uint32_t fb_last_convert_us(void);
 
+/* The last fb_publish(): when it saw the ST's acknowledgement of the frame
+ * before (time_us_32()), and how long it waited for it. A wait of about
+ * nothing means that frame was late; otherwise the next acknowledgement
+ * comes one frame after this one, the time the app has for its next pass. */
+void fb_publish_timing(uint32_t *ack_us, uint32_t *waited_us);
+
 #ifdef __cplusplus
 }
 #endif

@@ -43,7 +43,7 @@ static absolute_time_t reissueAt;
 
 // The body is queued by the receive callback and written by download_poll(),
 // in pieces of two sectors, as many per call as fit in the caller's budget
-// (download_setWriteBudget(); at least one), with the network polled between
+// (download_setWriteBudget(); none when none fits), with the network polled between
 // them. The data not yet written holds the TCP window shut, so the server
 // sends no faster than the card takes it. Writing each packet from the
 // callback as it arrived, several per pass, held the ST's 1 KB commands for
@@ -56,7 +56,14 @@ static absolute_time_t reissueAt;
 static struct pbuf *pending = NULL;
 static struct altcp_pcb *pendingConn = NULL;
 static uint8_t *writeChunk = NULL;  // on the heap only while a download runs
-static uint32_t writeBudgetUs = 0;  // 0: one piece per download_poll()
+// The time a download_poll() may spend writing pieces (download_setWriteBudget):
+// a piece starts only if its expected cost (the recent pieces': rises at
+// once, falls slowly) fits, and none at all when the budget is 0; but the
+// body never waits longer than DOWNLOAD_WRITE_STARVE_US for a piece.
+#define DOWNLOAD_WRITE_STARVE_US 100000u
+static uint32_t writeBudgetUs = 5000;
+static uint32_t pieceUs = 4000;
+static uint32_t lastPieceAt;
 // What the file must be, checked before it is renamed into place (size 0:
 // not checked), and what this hop's file is so far: restarted with the file
 // on a redirect or a retry.
@@ -120,6 +127,8 @@ static bool writePendingPiece(void) {
   uint32_t t0 = time_us_32();
   FRESULT res = f_write(&file, writeChunk, len, &written);
   uint32_t took = time_us_32() - t0;
+  pieceUs = took > pieceUs ? took : pieceUs - (pieceUs - took) / 8;
+  lastPieceAt = t0 + took;
   stats.writeUs += took;
   if (took > stats.longestWriteUs) stats.longestWriteUs = took;
   stats.writes++;
@@ -148,8 +157,11 @@ static bool writePendingPiece(void) {
 // them so more of the body keeps arriving.
 static void writePending(void) {
   uint32_t t0 = time_us_32();
-  while (pending != NULL && writePendingPiece()) {
-    if (time_us_32() - t0 >= writeBudgetUs) break;
+  while (pending != NULL) {
+    uint32_t now = time_us_32();
+    bool starved = now - lastPieceAt >= DOWNLOAD_WRITE_STARVE_US;
+    if ((now - t0) + pieceUs > writeBudgetUs && !starved) break;
+    if (!writePendingPiece()) break;
     if (!request.complete) {
       async_context_poll(cyw43_arch_async_context());
     }

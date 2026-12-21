@@ -10,6 +10,7 @@
 #define CONSOLE_NET_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
   CONSOLE_NET_OFF,     /* no Wi-Fi set up (no network name, or AP mode) */
@@ -32,6 +33,12 @@ void console_net_init(void);
 /* One pass of the network: lwIP's work, the join's progress, a download's
  * next piece (at most one card write). Call on every pass of the main loop. */
 void console_net_poll(void);
+
+/* The main loop's own work in the last pass, its waits left out (the menu
+ * without the publish's wait for the ST, the sound): a download's card
+ * writes in the next pass give it room before the frame after (see
+ * console_net.c). */
+void console_net_frame_work(uint32_t us);
 
 console_net_state_t console_net_state(void);
 

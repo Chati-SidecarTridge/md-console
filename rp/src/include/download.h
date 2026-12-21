@@ -198,9 +198,10 @@ void download_cancel(void);
 
 /**
  * @brief How long download_poll() may spend writing the body to the card in
- * one call, in microseconds: whole pieces of two sectors until the budget is
- * spent, at least one when one is ready, the network polled between them.
- * 0, the default, writes one piece per call.
+ * one call, in microseconds: whole pieces of two sectors while the next one's
+ * expected cost (the recent pieces') fits, the network polled between them;
+ * none when none fits, but never more than 100 ms without one. 5 ms by
+ * default.
  */
 void download_setWriteBudget(uint32_t us);
 

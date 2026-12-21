@@ -197,6 +197,9 @@ void emul_start() {
     audio_render_frame();
     uint32_t t4 = time_us_32();
     /* Where the loop's time goes (consoleFrameTimes, swd.py frames). */
+    uint32_t ack_us, waited_us;
+    fb_publish_timing(&ack_us, &waited_us);
+    console_net_frame_work((t2 - t1) - waited_us + (t4 - t3));
     consoleFrameTimes.menuUs += t2 - t1;
     consoleFrameTimes.netUs += t3 - t2;
     consoleFrameTimes.soundUs += t4 - t3;
