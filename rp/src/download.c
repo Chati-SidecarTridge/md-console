@@ -404,13 +404,14 @@ static download_err_t issue(const char *url) {
   DPRINTF("Closing any previously open file\n");
   f_close(&file);
 
-  // Clear read-only attribute if necessary
-  DPRINTF("Clearing read-only attribute, if any\n");
-  f_chmod(filename, 0, AM_RDO);
-
-  // Open file for writing or create if it doesn't exist
-  DPRINTF("Opening file for writing\n");
+  // Open file for writing or create if it doesn't exist; a read-only one
+  // left behind is made writable first (a lookup on the card, so only then).
   res = f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);
+  if (res == FR_DENIED) {
+    DPRINTF("Clearing the read-only attribute\n");
+    f_chmod(filename, 0, AM_RDO);
+    res = f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);
+  }
   if (res == FR_LOCKED) {
     DPRINTF("File is locked. Attempting to resolve...\n");
 
@@ -500,16 +501,7 @@ download_err_t download_start() {
 }
 
 download_poll_t download_poll() {
-  if (failPending) {
-    failPending = false;
-    fail(downloadError);
-    return DOWNLOAD_POLL_ERROR;
-  }
-  if (cancelRequested && request.complete && downloadStatus != DOWNLOAD_STATUS_FAILED) {
-    fail(DOWNLOAD_FORCEDABORT_ERROR);  // whatever arrived goes with the file
-    return DOWNLOAD_POLL_ERROR;
-  }
-  if (pending != NULL && !cancelRequested) {
+  if (pending != NULL && !cancelRequested && !failPending) {
     writePending();
   }
   if (!request.complete) {
@@ -518,7 +510,23 @@ download_poll_t download_poll() {
     // (measured on an ST: 153 ms per small command and 2 of 100 given up
     // during a download, against 2.1 ms without one).
     async_context_poll(cyw43_arch_async_context());
-    return DOWNLOAD_POLL_CONTINUE;
+    if (!request.complete) {
+      return DOWNLOAD_POLL_CONTINUE;
+    }
+    // The request ended in that poll: its last piece goes now, not a pass
+    // later (a frame, for a file that fits one piece).
+    if (pending != NULL && !cancelRequested && !failPending) {
+      writePending();
+    }
+  }
+  if (failPending) {
+    failPending = false;
+    fail(downloadError);
+    return DOWNLOAD_POLL_ERROR;
+  }
+  if (cancelRequested && downloadStatus != DOWNLOAD_STATUS_FAILED) {
+    fail(DOWNLOAD_FORCEDABORT_ERROR);  // whatever arrived goes with the file
+    return DOWNLOAD_POLL_ERROR;
   }
   if (pending != NULL) {
     return DOWNLOAD_POLL_CONTINUE;  // what arrived before the close
@@ -626,15 +634,16 @@ download_err_t download_confirm() {
 
   DPRINTF("Writing file %s\n", fname);
 
-  // Try to delete the file if they exist
-  f_unlink(fname);
-
-  // Now rename the tmp file to the final filename
   char tmpFname[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(tmpFname);
 
-  // Rename the file to the final filename
+  // Rename the tmp file to the final filename; an older file there goes
+  // first, only when there is one (most downloads are new files).
   FRESULT res = f_rename(tmpFname, fname);
+  if (res == FR_EXIST) {
+    f_unlink(fname);
+    res = f_rename(tmpFname, fname);
+  }
   if (res != FR_OK) {
     DPRINTF("Error renaming file: %i\n", res);
     return DOWNLOAD_CANNOTRENAMEFILE_ERROR;

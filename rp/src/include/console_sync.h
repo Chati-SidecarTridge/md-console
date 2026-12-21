@@ -23,9 +23,10 @@
 /* A file the menu wants on the card: its path in the layout, relative to the
  * console folder ("GAME/99/99DF74D3.PIC", "TILE/T/04.TIL"), the same on the
  * host and the card, and what it must arrive as. */
-#define CONSOLE_WANT_PATH 24
+#define CONSOLE_WANT_PATH 23 /* the longest, "GAME/99/99DF74D3.PIC", is 21 */
 typedef struct {
   char path[CONSOLE_WANT_PATH];
+  bool absent; /* the asker found it missing on the card: not asked again */
   uint32_t size, crc;
 } console_want_t;
 #define CONSOLE_WANTS_MAX 16

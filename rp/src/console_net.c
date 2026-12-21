@@ -158,10 +158,25 @@ static void poll_link(void) {
   start_join();
 }
 
+/* The folders above `path`, made when missing (a shard folder the card has
+ * not needed before). */
+static void make_parents(const char *path) {
+  char dir[DOWNLOAD_BUFFLINE_SIZE];
+  snprintf(dir, sizeof dir, "%s", path);
+  for (char *p = dir + 1; *p; p++) {
+    if (*p != '/') continue;
+    *p = '\0';
+    FRESULT r = f_mkdir(dir);
+    if (r != FR_OK && r != FR_EXIST) DPRINTF("net: cannot make %s (%d)\n", dir, r);
+    *p = '/';
+  }
+}
+
 volatile console_net_times_t consoleNetTimes;
 static uint32_t s_started_us; /* this file's start: console_net_fetch called */
 static uint32_t s_sent_us;    /* its request sent: console_net_fetch returned */
 static uint32_t s_ended_us;   /* the last file's end, 0 before the first */
+static uint32_t s_checks_at;  /* consoleNetTimes.checks at the last file's end */
 static uint32_t s_gap_us;     /* from it to this file's start, 0 if longer than 1 s */
 
 static void poll_fetch(void) {
@@ -172,6 +187,10 @@ static void poll_fetch(void) {
   uint32_t closed = time_us_32();
   if (r == DOWNLOAD_POLL_COMPLETED && err == DOWNLOAD_OK) {
     err = download_confirm();
+    if (err == DOWNLOAD_CANNOTRENAMEFILE_ERROR) {
+      make_parents(s_dest); /* a shard folder the card has not needed before */
+      err = download_confirm();
+    }
   }
   uint32_t renamed = time_us_32();
   s_ended_us = renamed ? renamed : 1u;
@@ -181,8 +200,6 @@ static void poll_fetch(void) {
     s_fetch = CONSOLE_FETCH_FAILED;
     return;
   }
-  FILINFO fi;
-  unsigned long size = f_stat(s_dest, &fi) == FR_OK ? (unsigned long)fi.fsize : 0;
   download_stats_t st;
   download_getStats(&st);
   /* A redirect's hop leaves the headers of the last one: the request sent
@@ -198,17 +215,22 @@ static void poll_fetch(void) {
   t->closeUs += closed - seen;
   t->renameUs += renamed - closed;
   t->bytes += st.bytes;
-  DPRINTF("net: fetched %s, %lu bytes\n", s_dest, size);
+  DPRINTF("net: fetched %s, %lu bytes\n", s_dest, (unsigned long)st.bytes);
   console_sync_wrote(st.bytes);
-  DPRINTF("net: %lu us: start %lu, headers %lu, body %lu, seen %lu, close %lu, "
-          "rename %lu, gap %lu; %lu writes, %lu us\n",
-          (unsigned long)(renamed - s_started_us),
+  uint32_t took = renamed - s_started_us;
+  DPRINTF("net: %lu us, %lu KB/s, start %lu, headers %lu, body %lu, seen %lu, "
+          "close %lu, rename %lu, gap %lu; %lu writes, %lu us, longest %lu us; "
+          "%lu card checks\n",
+          (unsigned long)took,
+          took >= 1000u ? (unsigned long)(st.bytes / (took / 1000u)) : 0ul,
           (unsigned long)(s_sent_us - s_started_us),
           (unsigned long)(headers - s_sent_us), (unsigned long)(done - headers),
           (unsigned long)(seen - done), (unsigned long)(closed - seen),
           (unsigned long)(renamed - closed), (unsigned long)s_gap_us,
-          (unsigned long)st.writes,
-          (unsigned long)st.writeUs);
+          (unsigned long)st.writes, (unsigned long)st.writeUs,
+          (unsigned long)st.longestWriteUs,
+          (unsigned long)(t->checks - s_checks_at));
+  s_checks_at = t->checks;
   s_fetch = CONSOLE_FETCH_DONE;
 }
 
@@ -249,20 +271,6 @@ console_net_state_t console_net_state(void) { return s_state; }
 
 const char *console_net_status(void) { return s_status; }
 
-/* The folders above `path`, made when missing (a shard folder the card has
- * not needed before). */
-static void make_parents(const char *path) {
-  char dir[DOWNLOAD_BUFFLINE_SIZE];
-  snprintf(dir, sizeof dir, "%s", path);
-  for (char *p = dir + 1; *p; p++) {
-    if (*p != '/') continue;
-    *p = '\0';
-    FRESULT r = f_mkdir(dir);
-    if (r != FR_OK && r != FR_EXIST) DPRINTF("net: cannot make %s (%d)\n", dir, r);
-    *p = '/';
-  }
-}
-
 bool console_net_fetch(const char *path, const char *dest, uint32_t size,
                        uint32_t crc) {
   if (s_state != CONSOLE_NET_UP || s_host[0] == '\0' ||
@@ -279,7 +287,6 @@ bool console_net_fetch(const char *path, const char *dest, uint32_t size,
   s_ended_us = 0;
   snprintf(s_url, sizeof s_url, "%s/%s", s_host, path);
   snprintf(s_dest, sizeof s_dest, "%s", dest);
-  make_parents(s_dest);
   download_setFilepath(s_url);
   download_setDestination(s_dest);
   download_setExpected(size, crc);

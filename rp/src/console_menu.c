@@ -1482,6 +1482,15 @@ static void want(console_want_t *w, int *n, const char *path, uint32_t size, uin
   snprintf(e->path, sizeof e->path, "%s", path);
   e->size = size;
   e->crc = crc;
+  e->absent = false;
+}
+
+/* A file this code already found missing on the card (its own check):
+ * console_sync does not ask the card again. */
+static void want_absent(console_want_t *w, int *n, const console_want_t *x) {
+  int before = *n;
+  want(w, n, x->path, x->size, x->crc);
+  if (*n > before) w[*n - 1].absent = true;
 }
 
 static void game_path(char *out, const char *dir, uint32_t id, const char *ext) {
@@ -1741,7 +1750,7 @@ static void ahead_wants(console_want_t *w, int *n, uint32_t now) {
           continue;
         }
         if (console_sync_failed(x.path, now)) continue;
-        want(w, n, x.path, x.size, x.crc);
+        want_absent(w, n, &x);
       }
     }
   }
@@ -1846,7 +1855,7 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       s_bg.checked = false;
       continue;
     }
-    want(w, n, x.path, x.size, x.crc);
+    want_absent(w, n, &x);
     return;
   }
   background_next_game();

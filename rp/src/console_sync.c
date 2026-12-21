@@ -476,7 +476,9 @@ static bool fetch_want(const console_want_t *w) {
  * not failed lately. */
 static bool serve_wants(uint32_t now) {
   for (int i = 0; i < s_nwants; i++) {
-    if (on_card(&s_wants[i]) || failed_lately(&s_wants[i], now)) continue;
+    if (console_sync_have(&s_wants[i], !s_wants[i].absent) || failed_lately(&s_wants[i], now)) {
+      continue;
+    }
     return fetch_want(&s_wants[i]);
   }
   return false;
