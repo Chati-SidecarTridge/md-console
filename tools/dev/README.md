@@ -328,8 +328,8 @@ blinking), `fetch-disk.exp` (a disk downloaded while the menu is browsed: a copy
 a `console/TEST` folder and a `console/NETTEST.TXT` that reads `console/DISK/04/04302DB7.D01
 /console/TEST/DISK.BIN`; debug builds fetch the files that list names), and, from an empty card
 with `--realtime`, `preview.exp`, `ready-row.exp`, `launch-select.exp` and `back-where-left.exp`
-(B17 Flying Fortress's four disks), `hints.exp`; `launch.exp` and `hero-pan.exp` (`--md-option
-wifi=off`) on a card one of those leaves.
+(B17 Flying Fortress's four disks), `hints.exp`; `launch.exp` (`--md-option wifi=off`) on a card
+one of those leaves.
 
 `--md-option KEY=VALUE` (repeatable) passes an option to EmuMD: `wifi=off`, `wifi=badauth`,
 `wifi=nonet`, `wifi=fail` and the rest of its guide's Wi-Fi options. EmuMD's network is this

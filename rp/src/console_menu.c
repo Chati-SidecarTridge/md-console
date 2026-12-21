@@ -59,10 +59,7 @@
 /* The hero scrolls through its whole picture, a row at a time, while the
  * focus rests: down to where the picture's last row meets the title's band,
  * a pause, back up, a pause, and so on. */
-#define HERO_PAN_MAX (CONSOLE_PIC_H - HERO_TEXT_Y) /* 96 */
-#define HERO_PAN_MS 40           /* a row every 40 ms (25 a second), by the clock: */
-#define HERO_PAN_PAUSE_MS 2000   /* even whether frames come at 50 or 25 a second */
-#define HERO_STRIP_ROWS 16       /* rows read ahead of the scroll, one open */
+#define HERO_STRIP_ROWS 16       /* the quick search's matches' memory, in rows */
 /* A picture change cuts to the new picture and its palette in one frame
  * (0), which feels faster when browsing, or fades the palette out and in
  * (1). */
@@ -140,11 +137,6 @@ static int s_count;                   /* its games (0 when its index is not here
 static int s_focus;
 static int s_scroll, s_slide;
 static uint32_t s_focus_at; /* when the focus last changed */
-static int s_hero_top;        /* the picture's row at the hero's top */
-static int s_hero_dir;        /* 1 down, -1 up, 0 stopped */
-static uint32_t s_hero_next;  /* when it moves next (now_ms()) */
-static int s_strip_first = -1; /* the picture's rows the strip holds */
-static int s_strip_rows;
 static uint32_t s_fires;
 
 static console_game_t s_shown; /* the game in the hero */
@@ -156,7 +148,7 @@ static union {
   struct {
     uint8_t hero[HERO_ROWS * CONSOLE_PIC_ROW_BYTES];
     tile_slot_t tiles[TILE_CACHE];
-    uint8_t strip[HERO_STRIP_ROWS * CONSOLE_PIC_ROW_BYTES]; /* the scroll's next rows */
+    uint8_t strip[HERO_STRIP_ROWS * CONSOLE_PIC_ROW_BYTES]; /* the search's matches */
   } browse;
   uint8_t picture[CONSOLE_PIC_H * CONSOLE_PIC_ROW_BYTES];
 } s_mem;
@@ -164,7 +156,7 @@ static union {
 #define s_tiles s_mem.browse.tiles
 #define s_strip s_mem.browse.strip
 _Static_assert(sizeof s_mem.browse <= sizeof s_mem.picture,
-               "the scroll's strip must fit beside the hero and the tiles");
+               "the search's strip must fit beside the hero and the tiles");
 static bool s_hero_picture;
 static uint16_t s_palette[16]; /* the picture's: what a fade arrives at */
 static uint16_t s_pal_now[16]; /* the frame being drawn's */
@@ -347,11 +339,6 @@ static void show_game(int k) {
   s_hero_picture = (s_shown.flags & CONSOLE_HAS_TITLE) &&
                    console_picture_load(s_shown.id, "PIC", 0, HERO_ROWS, s_hero, pal,
                                         &roles);
-  s_hero_top = 0;
-  s_hero_dir = 1;
-  s_hero_next = now_ms() + HERO_PAN_PAUSE_MS;
-  s_strip_first = -1;
-  s_strip_rows = 0;
   if (s_hero_picture) {
     set_palette(pal, &roles);
   } else {
@@ -820,8 +807,8 @@ static void random_game(uint32_t now) {
 /* ---- The quick search (TAB): a window over the hero where the user types
  * part of a title; the matches below, up and down through them, Return (or
  * fire) shows the game as F2 does; Esc or TAB closes it. The titles come
- * from the card's title file (console_search.c); the matches live in the
- * hero scroll's strip, which the search does not need while it is open. ---- */
+ * from the card's title file (console_search.c); the matches live in a
+ * strip of the browsing screen's memory area kept for them. ---- */
 
 #define SEARCH_HITS 64
 #define SEARCH_LINES 7 /* matches on screen */
@@ -844,8 +831,6 @@ static void search_restart(void) {
 
 static void open_search(void) {
   memset(&s_find, 0, sizeof s_find);
-  s_strip_first = -1; /* the strip holds matches from now on */
-  s_strip_rows = 0;
   s_mode = MODE_SEARCH;
   search_restart();
   console_sound_effect(CONSOLE_SND_OPEN, 0);
@@ -854,8 +839,6 @@ static void open_search(void) {
 
 static void close_search(void) {
   console_search_stop();
-  s_strip_first = -1; /* the scroll refills it */
-  s_strip_rows = 0;
   s_mode = MODE_BROWSE;
 }
 
@@ -1082,61 +1065,6 @@ static void draw_row(void) {
  * the strip, which is filled 16 rows at a time on a frame without a step
  * (one file open, never on the step's own frame). Rows past the picture's
  * end fall under the title's band and are never read. */
-static int pan_needed_row(void) {
-  return s_hero_dir > 0 ? s_hero_top + HERO_ROWS : s_hero_top - 1;
-}
-
-static bool strip_has(int r) {
-  return r >= s_strip_first && r < s_strip_first + s_strip_rows;
-}
-
-static void pan_hero(uint32_t now) {
-  if (!s_has_shown || !s_hero_picture || s_hero_dir == 0) return;
-  int need = pan_needed_row();
-  bool beyond = need >= CONSOLE_PIC_H; /* under the band: nothing to read */
-  if ((int32_t)(now - s_hero_next) < 0) {
-    /* not yet: this frame may fill the strip */
-  } else if (beyond || strip_has(need)) {
-    const size_t row = CONSOLE_PIC_ROW_BYTES;
-    if (s_hero_dir > 0) {
-      memmove(s_hero, s_hero + row, (HERO_ROWS - 1) * row);
-      if (!beyond) {
-        memcpy(s_hero + (HERO_ROWS - 1) * row, s_strip + (need - s_strip_first) * row, row);
-      }
-    } else {
-      memmove(s_hero + row, s_hero, (HERO_ROWS - 1) * row);
-      memcpy(s_hero, s_strip + (need - s_strip_first) * row, row);
-    }
-    s_hero_top += s_hero_dir;
-    /* A row a step, one step a frame: a late frame is not caught up with a
-     * jump, the next step keeps the pace from here. */
-    s_hero_next += HERO_PAN_MS;
-    if ((int32_t)(now - s_hero_next) >= 0) s_hero_next = now + HERO_PAN_MS;
-    if (s_hero_top == HERO_PAN_MAX || s_hero_top == 0) {
-      DPRINTF("menu: hero at row %d\n", s_hero_top);
-      s_hero_dir = -s_hero_dir;
-      s_hero_next = now + HERO_PAN_PAUSE_MS;
-    }
-    return;
-  }
-  /* Not a step's frame: fill the strip when the next row is not in it. */
-  need = pan_needed_row();
-  if (need < 0 || need >= CONSOLE_PIC_H || strip_has(need)) return;
-  int first = s_hero_dir > 0 ? need : need - HERO_STRIP_ROWS + 1;
-  if (first < 0) first = 0;
-  int rows = HERO_STRIP_ROWS;
-  if (first + rows > CONSOLE_PIC_H) rows = CONSOLE_PIC_H - first;
-  uint16_t pal[16];
-  console_roles_t roles;
-  if (console_picture_load(s_shown.id, "PIC", (unsigned)first, (unsigned)rows, s_strip, pal,
-                           &roles)) {
-    s_strip_first = first;
-    s_strip_rows = rows;
-  } else {
-    s_hero_dir = 0; /* the picture is gone from the card */
-  }
-}
-
 static void draw_hero(void) {
   if (!s_has_shown) return;
   int scale = strlen(s_shown.title) <= TITLE_2X_CHARS ? 2 : 1;
@@ -2200,7 +2128,6 @@ void console_menu_frame(void) {
       !console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
     change_picture(SWAP_HERO, 0);
   }
-  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero(now);
   draw();
   publish();
 }
