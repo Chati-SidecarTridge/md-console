@@ -276,29 +276,6 @@ static void poll_fetch(void) {
   n->fetch = CONSOLE_FETCH_READY;
 }
 
-/* Finishing a file (its rename, its folders made) costs 30-100 ms on the
- * card: at most one a pass, and only after a frame that was on time, so two
- * never land in one frame and a late frame gets none; but a ready file never
- * waits longer than FINISH_WAIT_US. */
-#define FINISH_WAIT_US 200000u
-static uint32_t s_passes, s_finished_at_pass = 0xFFFFFFFFu;
-
-bool console_net_may_finish_on(int slot) {
-  if (slot < 0 || slot >= DOWNLOAD_SLOTS || s_slots[slot].ready == NULL) return false;
-  if (s_finished_at_pass == s_passes) return false;
-  uint32_t ack, waited;
-  fb_publish_timing(&ack, &waited);
-  bool waited_long = time_us_32() - s_slots[slot].ready->seen >= FINISH_WAIT_US;
-#ifndef EMUMD
-  if (waited < ON_TIME_WAIT_US && !waited_long) return false;
-#else
-  (void)waited;
-  (void)waited_long;
-#endif
-  s_finished_at_pass = s_passes;
-  return true;
-}
-
 console_fetch_t console_net_complete(void) { return console_net_complete_on(0); }
 
 console_fetch_t console_net_complete_on(int slot) {
@@ -390,7 +367,6 @@ static uint32_t write_budget(void) {
 }
 
 void console_net_poll(void) {
-  s_passes++;
   if (s_state == CONSOLE_NET_OFF) return;
   network_safePoll();
   if (s_state == CONSOLE_NET_JOINING) poll_join();

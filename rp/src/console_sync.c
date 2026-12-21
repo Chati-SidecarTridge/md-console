@@ -697,7 +697,7 @@ bool console_sync_poll(uint32_t now, console_arrival_t *out) {
   if (s_get != GET_NONE) {
     console_fetch_t r = console_net_fetch_result();
     if (r == CONSOLE_FETCH_READY) {
-      if (console_net_may_finish_on(0)) arrived = finish_ready(now, out);
+      arrived = finish_ready(now, out);
     } else if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) {
       arrived = finished(now, r, out);
     }
@@ -707,9 +707,7 @@ bool console_sync_poll(uint32_t now, console_arrival_t *out) {
    * already (one arrival a poll); a new one while the first fetches. */
   if (s_get1 && !arrived) {
     console_fetch_t r1 = console_net_fetch_result_on(1);
-    if (r1 == CONSOLE_FETCH_READY) {
-      r1 = console_net_may_finish_on(1) ? console_net_complete_on(1) : CONSOLE_FETCH_BUSY;
-    }
+    if (r1 == CONSOLE_FETCH_READY) r1 = console_net_complete_on(1);
     if (r1 == CONSOLE_FETCH_DONE || r1 == CONSOLE_FETCH_FAILED) {
       arrived = finished_second(now, r1, out);
     }
