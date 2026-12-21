@@ -17,14 +17,14 @@ press fire. The Multi-device fetches the game's disks over Wi-Fi and boots it st
 away. No floppies to swap, no files to hunt for, and your saves stay on the microSD
 card.
 
-We have tested thousands of games with the Multi-device, and patched each game that
+We have tested thousands of games with the Multi-device and patched every game that
 failed. We tested them on TOS 1.04 for the Atari ST and Mega ST, and TOS 1.62 for the
 Atari STe. We recommend at least **1 MB of memory** in the computer.
 
-The games are the ones cracked and packed by legendary crackers and demoscene crews:
+The games are those cracked and packed by legendary crackers and demoscene crews:
 Adrenalin, Automation, Cynix, D-Bug, FOF, Medway Boys, Pompey Pirates, Superior and
-others. We truly think their intros and cracktros are sometimes more worthy than some of
-the games on the disks.
+others. We truly think their intros and cracktros are sometimes worth more than some of the
+games on the disks.
 
 > Learn how to install and use it:
 > <https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/games-console/>
@@ -49,21 +49,21 @@ After launching, the app will automatically run every time your Atari computer i
 
 When you power on your Atari, the SidecarTridge logo bounces onto the screen; press
 any key to skip it. Then the menu starts and the catalogue downloads in the
-background, starting with the letter you are looking at. On the first start the line
-under the games shows a hint every few seconds with the controls.
+background, starting with the letter you are looking at. Every few seconds, the line
+under the games shows a hint about the controls.
 
 ### Browsing
 
 | Control | Description |
 |---------|-------------|
-| **Up / Down** | Change letter. `0` holds the numbers and symbols; `*` holds the game you played last. |
+| **Up / Down** | Change the letter. `0` holds the numbers and symbols; `*` holds the game you played last. |
 | **Left / Right** | Move through the letter's games. |
 | **A letter or a digit** | Jump to that letter. |
 | **Fire / Space** | Open the game's page. |
 | **[TAB]** | Search by title: type part of it, pick a match with Up / Down and Fire. |
 | **[F2]** | A random game from the whole catalogue. |
 | **[F1]** | Music on or off. The choice is kept for the next power-on. |
-| **[ESC]** | Leave for Booster (it asks first). |
+| **[ESC]** | Leave for Booster, after asking for confirmation. |
 
 The keyboard's arrow keys and space work, and so does a joystick in port 1.
 
@@ -73,11 +73,11 @@ The game's page shows its title screen and screenshots (Left / Right), the year,
 publisher, the machines it plays on and the crackers' disk it comes from. Up goes back
 to the menu.
 
-1. **Fire on play** downloads the game's disks, if they are not on the card yet. The bar
+1. **Fire** on **play** downloads the game's disks, if they are not on the card yet. The bar
    fills while they arrive.
 2. The launch screen tells you which entry to choose on the crackers' menu. **Take any
    disk out of the Atari's floppy drive.**
-3. **Fire on start** boots the game from its disks.
+3. **Fire** on **start** boots the game from its disks.
 
 Each game plays from its own copy of its disks on the microSD card, so saves are kept.
 
@@ -94,7 +94,7 @@ Everything lives in the app's folder, `/console` by default. The folder is creat
 first use.
 
 - The catalogue, its pictures and its music are a cache that keeps itself up to date with
-  the host. When the card runs short of space, the oldest files go.
+  the host. When the card runs short of space, the oldest files are deleted.
 - `PLAY/` holds each game's own copy of its disks, saves included. The cache never
   deletes them.
 
@@ -106,11 +106,11 @@ Set in Booster, in the app's settings:
 |---------|---------|-------------|
 | `FOLDER` | `/console` | The app's folder on the microSD card. |
 | `PREFETCH` | `3` | How many games ahead of the one in view to download (0 to 6). |
-| `CACHEFREE` | `64` | Megabytes to keep free on the card; the oldest files go to make room. |
+| `CACHEFREE` | `64` | Megabytes to keep free on the card; the oldest files are deleted to make room. |
 | `MUSIC` | `true` | The music at power-on ([F1] changes it). |
 
-The screen runs at 50 Hz on every machine, a 60 Hz TOS included, and goes back to TOS's
-rate on exit.
+The screen runs at 50 Hz on every machine, including one with a 60 Hz TOS, and returns
+to TOS's rate on exit.
 
 ### Exiting to Booster
 

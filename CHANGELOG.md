@@ -2,52 +2,52 @@
 
 ## v1.0.0 (2026-12-21)
 
-The first release of Games Console: the Atari ST as a games console, from the
-collection SidecarTridge publishes.
+The first release of Games Console, which turns the Atari ST into a games console
+playing the collection SidecarTridge publishes.
 
 ### The menu
 
-- Browse by letter with each game's title screen: a rail of the letters, a row of
-  tiles, the focused game as a picture with its year, publisher and crackers' disk. A
+- Browse by letter through each game's title screen: a rail of the letters, a row of
+  tiles, and the focused game's picture with its year, publisher and crackers' disk. A
   letter or digit key jumps to its row. Tab searches by title, F2 picks a random game,
   and F1 turns the music on or off and remembers it.
 - A game's page shows its title, screenshots and crackers' menu, the machines it plays
   on and its disks. Fire on *play* copies the disks and starts the game.
 - The `*` row holds the game you last played, and the menu starts there after a game.
-- On power-on the SidecarTridge logo bounces in, with a jingle; any key skips it.
-- Hints under the row show a first-time user the controls. A problem is said in plain
-  words: no card, the card full, no Wi-Fi, a firmware too old for the catalogue.
+- On power-on the SidecarTridge logo bounces in with a jingle; any key skips it.
+- Hints under the row show a first-time user the controls. Problems are explained in
+  plain words: no card, a full card, no Wi-Fi, firmware too old for the catalogue.
 - Chip music plays while you browse, from tunes the host publishes or the firmware's
   own. Each menu action has its own sound.
 
 ### Games
 
-- The disks play from the Drives Emulator's floppy (md-drives-emulator v1.2.2), each
-  game from its own copy on the card, so saves are kept.
+- The disks play through the Drives Emulator's floppy emulation (md-drives-emulator
+  v1.2.2), each game from its own copy on the card, so saves are kept.
 - SELECT puts the next disk of a set in drive A, and the green LED blinks its number.
   The LED also flickers while the floppy is read or written.
 - To come back to the menu, reset the ST.
 
 ### Downloads and the card
 
-- Wi-Fi as set up in Booster; the catalogue comes over plain HTTP from the `HOST`
-  setting.
-- What the screen shows is fetched first, then the games ahead in the direction you
+- Uses the Wi-Fi network set up in Booster; the catalogue is downloaded over plain
+  HTTP.
+- What the screen shows is downloaded first, then the games ahead in the direction you
   browse, then the rest of the catalogue in the background. The background walk
   resumes where it stopped after a power-on or a game.
-- Two downloads at once. Each file is checked against its CRC-32 before it takes its
-  name, so a file under its final name is always whole.
+- Two files download at once. Each file is checked against its CRC-32 before it gets
+  its final name, so a file under its final name is always complete.
 - The card is a cache kept in step with the host: a changed game's files are replaced,
-  and the oldest files go when the card has less than `CACHEFREE` MB free. A game's
+  and the oldest files are deleted when the card has less than `CACHEFREE` MB free. A game's
   disk copies are never removed.
-- Measured filling an empty card on the device: about 2 files a second, with the menu
+- Measured on the device while filling an empty card: about 2 files a second, with the menu
   at 21–23 frames a second. At rest the menu runs at 50 frames a second.
 
 ### Machines
 
 - Tested on an ST (TOS 1.04) and a Mega STE (TOS 2.06, 8 MHz).
-- The display is set to 50 Hz on every machine, including a 60 Hz US TOS, where a
-  frame did not fit in a VBL and the music played 20% fast.
+- The display is set to 50 Hz on every machine, including those with a 60 Hz US TOS,
+  where a frame did not fit in a VBL and the music played 20% too fast.
 - On an STE or a Mega STE the blitter copies the screen; elsewhere the 68000 does.
 
 ### For developers
