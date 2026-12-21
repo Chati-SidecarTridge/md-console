@@ -319,7 +319,9 @@ static void draw_confirm(void) {
 
 static void publish(void) {
   if (s_confirm) draw_confirm();
+  uint32_t t0 = time_us_32();
   fb_publish();
+  consoleFrameTimes.publishUs += time_us_32() - t0;
   palette_set(s_pal_sent);
   memcpy(s_pal_sent, s_pal_now, sizeof s_pal_sent);
 }
@@ -1873,6 +1875,13 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
 
 static int s_nscreen; /* how many of the wants the screen shows */
 
+/* background_wants(), timed. */
+static void walk_wants(console_want_t *w, int *n, uint32_t now) {
+  uint32_t t0 = time_us_32();
+  background_wants(w, n, now);
+  consoleFrameTimes.walkUs += time_us_32() - t0;
+}
+
 static int wants(console_want_t *w, uint32_t now) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
@@ -1880,7 +1889,7 @@ static int wants(console_want_t *w, uint32_t now) {
     n = preview_wants(w, n);
     s_nscreen = n;
     ahead_wants(w, &n, now);
-    background_wants(w, &n, now);
+    walk_wants(w, &n, now);
     return n;
   }
   if (s_has_shown && !s_hero_picture &&
@@ -1908,7 +1917,7 @@ static int wants(console_want_t *w, uint32_t now) {
   if (!console_sync_low_space() && console_sound_wanted(&tune)) {
     want(w, &n, tune.path, tune.size, tune.crc);
   }
-  background_wants(w, &n, now); /* then the rest of the catalogue */
+  walk_wants(w, &n, now); /* then the rest of the catalogue */
   return n;
 }
 
@@ -2002,16 +2011,25 @@ static void keep_titles(void) {
   if (!busy && have_serial) console_search_keep(serial);
 }
 
+volatile console_frame_times_t consoleFrameTimes;
+
 /* What the cache should fetch, handed to it before its poll. Its own frame,
  * not inlined: the list is about 640 bytes, and the poll below goes deep into
  * FatFs on core 0's 4 KB stack. */
 static void __attribute__((noinline)) hand_wants(uint32_t now) {
+  uint32_t t0 = time_us_32();
   console_want_t w[CONSOLE_WANTS_MAX];
   console_sync_focus(s_li == READY_ROW ? 0 : s_li);
   fill_ahead();
+  uint32_t t1 = time_us_32();
   keep_titles();
+  uint32_t t2 = time_us_32();
   int n = wants(w, now);
   console_sync_wants(w, n);
+  uint32_t t3 = time_us_32();
+  consoleFrameTimes.aheadUs += t1 - t0;
+  consoleFrameTimes.searchUs += t2 - t1;
+  consoleFrameTimes.listUs += t3 - t2;
   /* One download at a time: a file fetched ahead (or a tune) gives way to
    * one the screen shows and lacks, and is wanted again after it. */
   const char *busy = console_sync_fetching();
@@ -2023,12 +2041,16 @@ static void __attribute__((noinline)) hand_wants(uint32_t now) {
     }
     if (!for_screen && lacking) console_sync_drop(busy);
   }
+  consoleFrameTimes.wantsUs += time_us_32() - t0;
 }
 
 static void fetch_lists(uint32_t now) {
   hand_wants(now);
   console_arrival_t a;
-  if (console_sync_poll(now, &a)) arrived(&a, now);
+  uint32_t t0 = time_us_32();
+  bool arrival = console_sync_poll(now, &a);
+  consoleFrameTimes.syncUs += time_us_32() - t0;
+  if (arrival) arrived(&a, now);
 #if defined(_DEBUG) && (_DEBUG != 0)
   if (s_dev_next < s_dev_count &&
       console_sync_extra(s_dev_fetch[s_dev_next][0], s_dev_fetch[s_dev_next][1])) {

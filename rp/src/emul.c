@@ -177,6 +177,7 @@ void emul_start() {
   //      screen page once per VBL.
   DPRINTF("Entering main loop\n");
   while (true) {
+    uint32_t t0 = time_us_32();
     fb_pump_rom3();  /* drains ROM3 ring -> IKBD demux + VBL frame-sync */
     devhooks_poll(); /* debug builds: keys from the host */
     ikbd_pump();
@@ -187,9 +188,21 @@ void emul_start() {
       console_menu_restart();
     }
 
+    uint32_t t1 = time_us_32();
     console_menu_frame();
+    uint32_t t2 = time_us_32();
     console_net_poll(); /* lwIP, the Wi-Fi join, a download's next piece */
+    uint32_t t3 = time_us_32();
     console_sound_poll();
     audio_render_frame();
+    uint32_t t4 = time_us_32();
+    /* Where the loop's time goes (consoleFrameTimes, swd.py frames). */
+    consoleFrameTimes.menuUs += t2 - t1;
+    consoleFrameTimes.netUs += t3 - t2;
+    consoleFrameTimes.soundUs += t4 - t3;
+    uint32_t pass = t4 - t0;
+    consoleFrameTimes.loopUs += pass;
+    if (pass > consoleFrameTimes.longestUs) consoleFrameTimes.longestUs = pass;
+    consoleFrameTimes.passes++;
   }
 }

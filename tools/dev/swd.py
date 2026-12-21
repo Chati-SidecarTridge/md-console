@@ -1027,6 +1027,66 @@ def cmd_downloads(args: argparse.Namespace) -> int:
     return 0
 
 
+FRAME_FIELDS = ("passes", "loopUs", "menuUs", "wantsUs", "walkUs", "syncUs",
+                "publishUs", "netUs", "soundUs", "longestUs", "aheadUs",
+                "searchUs", "listUs")
+
+
+def frames_summary(v: dict[str, int], seconds: float | None) -> str:
+    """Per-pass averages of a span of console_frame_times_t: the menu split
+    into what to fetch (the walk apart), the cache's poll, the publish and the
+    rest (drawing, the controls, pictures); then the network and the sound."""
+    passes = v["passes"]
+    if passes == 0:
+        return "no pass"
+    def ms(f: str) -> float:
+        return v[f] / passes / 1000
+    rest = ms("menuUs") - ms("wantsUs") - ms("syncUs") - ms("publishUs")
+    line = (f"{passes} passes" +
+            (f" ({passes / seconds:.1f}/s)" if seconds else "") +
+            f", {ms('loopUs'):.1f} ms each: menu {ms('menuUs'):.1f} "
+            f"(wants {ms('wantsUs'):.1f}: ahead {ms('aheadUs'):.1f}, "
+            f"search {ms('searchUs'):.1f}, list {ms('listUs'):.1f} "
+            f"with walk {ms('walkUs'):.1f}, the rest "
+            f"{ms('wantsUs') - ms('aheadUs') - ms('searchUs') - ms('listUs'):.1f}; "
+            f"sync {ms('syncUs'):.1f}; publish {ms('publishUs'):.1f}; "
+            f"rest {rest:.1f}), net {ms('netUs'):.1f}, sound {ms('soundUs'):.1f}, "
+            f"other {ms('loopUs') - ms('menuUs') - ms('netUs') - ms('soundUs'):.1f} ms")
+    return line
+
+
+def cmd_frames(args: argparse.Namespace) -> int:
+    """Where the main loop's time goes (consoleFrameTimes), averaged per
+    pass: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleFrameTimes")
+    if "consoleFrameTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleFrameTimes")
+    base = sym["consoleFrameTimes"][0]
+    addrs = [base + 4 * i for i in range(len(FRAME_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(FRAME_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + frames_summary(prev, None) +
+          f"; longest pass {prev['longestUs'] / 1000:.1f} ms", flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["passes"] < prev["passes"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in FRAME_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in FRAME_FIELDS}
+            print(time.strftime("%H:%M:%S ") + frames_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def ikbd_log_summary(samples: list[int], missed: int) -> str:
     """What a recording holds, and the ST's byte counts checked against the
     IKBD bytes between them. A gap in the recording restarts the check."""
@@ -1535,6 +1595,13 @@ def build_parser() -> argparse.ArgumentParser:
     dl.add_argument("--watch", type=float, metavar="SECONDS",
                     help="the files of each SECONDS until Ctrl-C")
     dl.set_defaults(func=cmd_downloads)
+
+    fr = sub.add_parser("frames", help="where the main loop's time goes, per "
+                        "pass, without halting")
+    fr.add_argument("--elf")
+    fr.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the passes of each SECONDS until Ctrl-C")
+    fr.set_defaults(func=cmd_frames)
 
     il = sub.add_parser("ikbd-log", help="record the IKBD decoder's input "
                         "(debug builds)")

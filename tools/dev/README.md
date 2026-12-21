@@ -119,6 +119,7 @@ python3 tools/dev/swd.py verify tools/dev/builds/debug/rp.elf    # flash identic
 python3 tools/dev/swd.py build-id                                # which build is on the RP?
 python3 tools/dev/swd.py counters --watch 2                      # frames, blits, overruns, per second
 python3 tools/dev/swd.py downloads --watch 10                    # where a downloaded file's time goes
+python3 tools/dev/swd.py frames --watch 10                       # where the main loop's time goes
 python3 tools/dev/swd.py ikbd-log ikbd.txt --seconds 60          # record the IKBD stream (debug)
 python3 tools/dev/swd.py heap --watch 5 --csv tools/dev/logs/heap.csv
 python3 tools/dev/swd.py shared                                  # the window's shared block
@@ -138,6 +139,12 @@ python3 tools/dev/swd.py program tools/dev/builds/debug/rp.elf   # flash through
 python3 tools/dev/swd.py reset                                   # reset the whole chip, watchdog-style
 python3 tools/dev/swd.py resume                                  # release cores a debugger left halted
 ```
+
+`frames` reads md-console's `consoleFrameTimes` (`console_menu.h`), release builds included, and
+prints the main loop's passes a second and their time per pass: the menu (what to fetch, split
+into the plan ahead, the search index's build and the list with the background walk; the cache's
+poll; the publish, its wait for the ST included; the rest, mostly drawing), the network and the
+sound, and since boot the longest pass.
 
 `downloads` reads md-console's `consoleNetTimes` (`console_net.h`), release builds included, and
 prints its sums per file: the fetch's start (the file opened, the request sent), the wait for

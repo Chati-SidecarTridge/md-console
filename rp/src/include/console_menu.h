@@ -8,6 +8,7 @@
 #define CONSOLE_MENU_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Once, after fb_init() and audio_init(): the input mode (the keyboard and
  * both joystick ports) and the menu's first state. `card`: the SD card
@@ -20,5 +21,25 @@ void console_menu_restart(void);
 
 /* One pass of the main loop: read the controls, act, draw, publish. */
 void console_menu_frame(void);
+
+/* Where the main loop's time goes, in microseconds summed since boot, in
+ * every build: read over SWD without stopping the RP (tools/dev/swd.py
+ * frames). emul.c times the loop's calls; the menu times its parts. */
+typedef struct {
+  uint32_t passes;    /* main loop passes */
+  uint32_t loopUs;    /* the passes, whole */
+  uint32_t menuUs;    /* console_menu_frame() */
+  uint32_t wantsUs;   /* in it: what to fetch (the plan ahead, the walk) */
+  uint32_t walkUs;    /* in that: the background walk */
+  uint32_t syncUs;    /* in it: the cache's poll (lists, arrivals) */
+  uint32_t publishUs; /* in it: fb_publish(), the wait for the ST included */
+  uint32_t netUs;     /* console_net_poll(): lwIP, a download's writes */
+  uint32_t soundUs;   /* console_sound_poll() and audio_render_frame() */
+  uint32_t longestUs; /* the longest pass */
+  uint32_t aheadUs;   /* in wants: the plan ahead's records */
+  uint32_t searchUs;  /* in wants: the search index's build */
+  uint32_t listUs;    /* in wants: the list itself (the walk included) */
+} console_frame_times_t;
+extern volatile console_frame_times_t consoleFrameTimes;
 
 #endif /* CONSOLE_MENU_H */
