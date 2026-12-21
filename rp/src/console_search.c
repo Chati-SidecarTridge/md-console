@@ -52,12 +52,20 @@ bool console_title_matches(const char *title, const char *query) {
 
 /* ---- The title file ---- */
 
+/* The file is written a whole sector at a time, from offset 0: FatFs is
+ * tiny (one sector buffer for the volume), and a 44-byte write between two
+ * record reads would flush and reload that buffer every record. Whole aligned
+ * sectors go to the card around it, so the index's sector stays in it. */
+#define OUT_SECTOR 512u
+
 typedef struct {
   FIL in, out;
   bool in_open;
   int li;        /* the letter being read */
   uint16_t pos;  /* the next record of it */
   uint16_t entries;
+  unsigned held; /* bytes in `sector`, not yet written */
+  uint8_t sector[OUT_SECTOR + SEARCH_ENTRY];
 } build_t;
 
 static uint32_t s_checked_serial; /* the catalogue last compared with the file */
@@ -103,25 +111,30 @@ static void build_start(uint32_t serial) {
     s_build = NULL;
     return;
   }
-  uint8_t h[SEARCH_HEADER] = {0};
+  uint8_t *h = s_build->sector; /* the header starts the first sector */
   memcpy(h, SEARCH_MAGIC, 4);
   put16(h + 4, SEARCH_VERSION);
   put32(h + 8, serial);
-  UINT put = 0;
-  if (f_write(&s_build->out, h, sizeof h, &put) != FR_OK || put != sizeof h) {
-    build_abort();
-    return;
-  }
+  s_build->held = SEARCH_HEADER;
   s_build_serial = serial;
   DPRINTF("search: building the titles' file (serial %lu)\n", (unsigned long)serial);
+}
+
+/* Write `len` held bytes from the start of the sector buffer, keep the rest. */
+static bool flush_held(unsigned len) {
+  UINT put = 0;
+  if (f_write(&s_build->out, s_build->sector, len, &put) != FR_OK || put != len) return false;
+  s_build->held -= len;
+  memmove(s_build->sector, s_build->sector + len, s_build->held);
+  return true;
 }
 
 static void build_finish(void) {
   uint8_t n[2];
   put16(n, s_build->entries);
   UINT put = 0;
-  bool ok = f_lseek(&s_build->out, 6) == FR_OK && f_write(&s_build->out, n, 2, &put) == FR_OK &&
-            put == 2;
+  bool ok = flush_held(s_build->held) && f_lseek(&s_build->out, 6) == FR_OK &&
+            f_write(&s_build->out, n, 2, &put) == FR_OK && put == 2;
   ok = f_close(&s_build->out) == FR_OK && ok;
   char tmp[CONSOLE_PATH_MAX], dst[CONSOLE_PATH_MAX];
   console_content_file_path("SEARCH.TMP", tmp);
@@ -163,17 +176,18 @@ static void build_step(void) {
       s_build->li++;
       continue;
     }
-    uint8_t e[SEARCH_ENTRY] = {0};
+    uint8_t *e = s_build->sector + s_build->held;
+    memset(e, 0, SEARCH_ENTRY);
     e[0] = (uint8_t)s_build->li;
     put16(e + 2, s_build->pos++);
     memcpy(e + 4, r + RECORD_TITLE, SEARCH_TITLE);
-    UINT put = 0;
-    if (f_write(&s_build->out, e, sizeof e, &put) != FR_OK || put != sizeof e) {
+    s_build->held += SEARCH_ENTRY;
+    s_build->entries++;
+    if (s_build->held >= OUT_SECTOR && !flush_held(OUT_SECTOR)) {
       DPRINTF("search: cannot write the titles' file\n");
       build_abort();
       return;
     }
-    s_build->entries++;
   }
 }
 
