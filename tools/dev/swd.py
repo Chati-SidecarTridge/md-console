@@ -969,6 +969,64 @@ def cmd_counters(args: argparse.Namespace) -> int:
         return 0
 
 
+# console_net_times_t (rp/src/include/console_net.h), word by word.
+DOWNLOAD_FIELDS = ("files", "startUs", "headersUs", "bodyUs", "seenUs",
+                   "closeUs", "renameUs", "gapUs", "gaps", "checkUs",
+                   "checks", "bytes")
+DOWNLOAD_PHASES = (("startUs", "start"), ("headersUs", "headers"),
+                   ("bodyUs", "body"), ("seenUs", "seen"),
+                   ("closeUs", "close"), ("renameUs", "rename"))
+
+
+def downloads_summary(v: dict[str, int]) -> str:
+    """Per-file averages of a span of console_net_times_t."""
+    files = v["files"]
+    if files == 0:
+        return "no file fetched"
+    each = sum(v[f] for f, _ in DOWNLOAD_PHASES) / files / 1000
+    parts = ", ".join(f"{label} {v[f] / files / 1000:.1f}"
+                      for f, label in DOWNLOAD_PHASES)
+    line = (f"{files} files, {v['bytes'] // files} B each, {each:.1f} ms each: "
+            f"{parts} ms")
+    if v["gaps"]:
+        line += f"; gap {v['gapUs'] / v['gaps'] / 1000:.1f} ms ({v['gaps']})"
+    if v["checks"]:
+        line += (f"; card check {v['checkUs'] / v['checks']:.0f} us "
+                 f"({v['checks']}, {v['checks'] / files:.1f} a file)")
+    return line
+
+
+def cmd_downloads(args: argparse.Namespace) -> int:
+    """Where a downloaded file's time goes (consoleNetTimes), averaged per
+    file: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleNetTimes")
+    if "consoleNetTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleNetTimes")
+    base = sym["consoleNetTimes"][0]
+    addrs = [base + 4 * i for i in range(len(DOWNLOAD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(DOWNLOAD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + downloads_summary(prev),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["files"] < prev["files"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in DOWNLOAD_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in DOWNLOAD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + downloads_summary(span), flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def ikbd_log_summary(samples: list[int], missed: int) -> str:
     """What a recording holds, and the ST's byte counts checked against the
     IKBD bytes between them. A gap in the recording restarts the check."""
@@ -1470,6 +1528,13 @@ def build_parser() -> argparse.ArgumentParser:
     cn.add_argument("--watch", type=float, metavar="SECONDS",
                     help="print what changed every SECONDS until Ctrl-C")
     cn.set_defaults(func=cmd_counters)
+
+    dl = sub.add_parser("downloads", help="where a downloaded file's time "
+                        "goes, per file, without halting")
+    dl.add_argument("--elf")
+    dl.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the files of each SECONDS until Ctrl-C")
+    dl.set_defaults(func=cmd_downloads)
 
     il = sub.add_parser("ikbd-log", help="record the IKBD decoder's input "
                         "(debug builds)")

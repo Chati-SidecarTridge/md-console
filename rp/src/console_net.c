@@ -141,13 +141,23 @@ static void poll_link(void) {
   start_join();
 }
 
+volatile console_net_times_t consoleNetTimes;
+static uint32_t s_started_us; /* this file's start: console_net_fetch called */
+static uint32_t s_sent_us;    /* its request sent: console_net_fetch returned */
+static uint32_t s_ended_us;   /* the last file's end, 0 before the first */
+static uint32_t s_gap_us;     /* from it to this file's start, 0 if longer than 1 s */
+
 static void poll_fetch(void) {
   download_poll_t r = download_poll();
   if (r == DOWNLOAD_POLL_CONTINUE) return;
+  uint32_t seen = time_us_32();
   download_err_t err = download_finish();
+  uint32_t closed = time_us_32();
   if (r == DOWNLOAD_POLL_COMPLETED && err == DOWNLOAD_OK) {
     err = download_confirm();
   }
+  uint32_t renamed = time_us_32();
+  s_ended_us = renamed ? renamed : 1u;
   if (err != DOWNLOAD_OK) {
     DPRINTF("net: fetch failed, %s (error %d, HTTP %d)\n", s_url, err,
             download_getHttpStatus());
@@ -158,13 +168,30 @@ static void poll_fetch(void) {
   unsigned long size = f_stat(s_dest, &fi) == FR_OK ? (unsigned long)fi.fsize : 0;
   download_stats_t st;
   download_getStats(&st);
-  unsigned long ms = st.elapsedUs / 1000u;
+  /* A redirect's hop leaves the headers of the last one: the request sent
+   * stands for the first hop's. */
+  uint32_t headers = st.headersAt ? st.headersAt : s_sent_us;
+  uint32_t done = st.doneAt ? st.doneAt : seen;
+  volatile console_net_times_t *t = &consoleNetTimes;
+  t->files++;
+  t->startUs += s_sent_us - s_started_us;
+  t->headersUs += headers - s_sent_us;
+  t->bodyUs += done - headers;
+  t->seenUs += seen - done;
+  t->closeUs += closed - seen;
+  t->renameUs += renamed - closed;
+  t->bytes += st.bytes;
   DPRINTF("net: fetched %s, %lu bytes\n", s_dest, size);
   console_sync_wrote(st.bytes);
-  DPRINTF("net: %lu ms, %lu KB/s, %lu writes, %lu ms writing, longest %lu us\n",
-          ms, ms ? (unsigned long)(st.bytes / ms) : 0ul,
-          (unsigned long)st.writes, (unsigned long)(st.writeUs / 1000u),
-          (unsigned long)st.longestWriteUs);
+  DPRINTF("net: %lu us: start %lu, headers %lu, body %lu, seen %lu, close %lu, "
+          "rename %lu, gap %lu; %lu writes, %lu us\n",
+          (unsigned long)(renamed - s_started_us),
+          (unsigned long)(s_sent_us - s_started_us),
+          (unsigned long)(headers - s_sent_us), (unsigned long)(done - headers),
+          (unsigned long)(seen - done), (unsigned long)(closed - seen),
+          (unsigned long)(renamed - closed), (unsigned long)s_gap_us,
+          (unsigned long)st.writes,
+          (unsigned long)st.writeUs);
   s_fetch = CONSOLE_FETCH_DONE;
 }
 
@@ -225,6 +252,14 @@ bool console_net_fetch(const char *path, const char *dest, uint32_t size,
       s_fetch == CONSOLE_FETCH_BUSY) {
     return false;
   }
+  s_started_us = time_us_32();
+  s_gap_us = 0;
+  if (s_ended_us != 0 && s_started_us - s_ended_us < 1000000u) {
+    s_gap_us = s_started_us - s_ended_us;
+    consoleNetTimes.gapUs += s_gap_us;
+    consoleNetTimes.gaps++;
+  }
+  s_ended_us = 0;
   snprintf(s_url, sizeof s_url, "%s/%s", s_host, path);
   snprintf(s_dest, sizeof s_dest, "%s", dest);
   make_parents(s_dest);
@@ -240,6 +275,7 @@ bool console_net_fetch(const char *path, const char *dest, uint32_t size,
     s_fetch = CONSOLE_FETCH_FAILED;
     return true; /* its failure is reported as a result */
   }
+  s_sent_us = time_us_32();
   s_fetch = CONSOLE_FETCH_BUSY;
   return true;
 }

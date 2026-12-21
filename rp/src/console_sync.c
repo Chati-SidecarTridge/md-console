@@ -161,7 +161,11 @@ static bool on_card(const console_want_t *w) {
   char path[CONSOLE_PATH_MAX];
   FILINFO fi;
   path_of(w->path, path);
-  if (f_stat(path, &fi) != FR_OK) return false;
+  uint32_t t0 = time_us_32();
+  FRESULT r = f_stat(path, &fi);
+  consoleNetTimes.checkUs += time_us_32() - t0;
+  consoleNetTimes.checks++;
+  if (r != FR_OK) return false;
   mark_present(w->path);
   return true;
 }

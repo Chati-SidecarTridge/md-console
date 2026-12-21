@@ -309,6 +309,7 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     return ERR_ABRT;
   }
   downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
+  stats.headersAt = time_us_32();
   return ERR_OK;  // Header check passed
 }
 
@@ -347,6 +348,7 @@ static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
     return;
   }
   transferDone = true;
+  stats.doneAt = time_us_32();
   downloadStatus = DOWNLOAD_STATUS_IN_PROGRESS;
 }
 

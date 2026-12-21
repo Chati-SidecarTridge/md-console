@@ -211,6 +211,8 @@ typedef struct {
   uint32_t writes;         // f_write calls
   uint32_t writeUs;        // spent in them
   uint32_t longestWriteUs; // the longest one
+  uint32_t headersAt;      // time_us_32() when the 2xx headers came, 0 before
+  uint32_t doneAt;         // time_us_32() when the last byte came, 0 before
 } download_stats_t;
 
 /**

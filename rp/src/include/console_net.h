@@ -63,4 +63,25 @@ void console_net_stop(void);
 /* The fetch's state; DONE and FAILED are reported once, then IDLE. */
 console_fetch_t console_net_fetch_result(void);
 
+/* Where a file's time goes, summed over the files fetched whole, in µs, read
+ * over SWD (tools/dev/swd.py downloads, which knows this order) in release
+ * builds too. The gap is from one file's end to the next one's start, only
+ * gaps under a second (the slot left idle is not the client's time); a card
+ * check is console_sync's f_stat of a file it may lack. */
+typedef struct {
+  uint32_t files;
+  uint32_t startUs;   /* the fetch's call: folders, the file opened, request sent */
+  uint32_t headersUs; /* request sent to the 2xx headers */
+  uint32_t bodyUs;    /* headers to the last byte */
+  uint32_t seenUs;    /* the last byte to the main loop noticing it */
+  uint32_t closeUs;   /* the file closed and checked */
+  uint32_t renameUs;  /* the file put in its place */
+  uint32_t gapUs;
+  uint32_t gaps;
+  uint32_t checkUs;
+  uint32_t checks;
+  uint32_t bytes;
+} console_net_times_t;
+extern volatile console_net_times_t consoleNetTimes;
+
 #endif /* CONSOLE_NET_H */
