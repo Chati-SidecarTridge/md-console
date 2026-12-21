@@ -285,7 +285,9 @@ void console_sync_mark_walked(void) {
   uint32_t serial;
   UINT put = 0;
   FIL f;
-  if (!card_serial(&serial)) return;
+  /* Only with every list on the card and the catalogue current: a lap that
+   * ran while a list was missing (its fetch failed) did not see its games. */
+  if (s_state != SYNC_DONE || !card_serial(&serial)) return;
   path_of("WALKED.BIN", path);
   if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
   f_write(&f, &serial, sizeof serial, &put);

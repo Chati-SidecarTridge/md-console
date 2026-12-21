@@ -1836,6 +1836,7 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       memcpy(s_bg.game.crc, rec.crc, sizeof s_bg.game.crc);
       s_bg.loaded = true;
     } else {
+      s_bg.missed = true; /* its files unknown: the lap leaves no mark */
       background_next_game();
     }
     return;
