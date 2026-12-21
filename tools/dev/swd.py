@@ -541,11 +541,6 @@ def halting(fn):
     return run
 
 
-def cmd_fb_safe(args: argparse.Namespace) -> int:
-    """fb with --now reads as the RP runs; without it, it halts the RP."""
-    return cmd_fb(args) if args.now else halting(cmd_fb)(args)
-
-
 def cartridge_window(elf: str) -> int:
     base = elf_symbols(elf, "__rom_in_ram_start__").get("__rom_in_ram_start__")
     if not base:
@@ -1757,7 +1752,7 @@ def build_parser() -> argparse.ArgumentParser:
     fbp.add_argument("--now", action="store_true",
                      help="do not wait for a published frame")
     fbp.add_argument("--scale", type=int, default=2)
-    fbp.set_defaults(func=cmd_fb_safe)
+    fbp.set_defaults(func=cmd_fb)
 
     sh = sub.add_parser("shared", help="the cartridge window's shared block")
     sh.add_argument("--elf")
