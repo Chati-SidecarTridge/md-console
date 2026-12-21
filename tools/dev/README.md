@@ -118,6 +118,7 @@ python3 tools/dev/swd.py running tools/dev/builds/debug/rp.elf   # booted this f
 python3 tools/dev/swd.py verify tools/dev/builds/debug/rp.elf    # flash identical to the ELF?
 python3 tools/dev/swd.py build-id                                # which build is on the RP?
 python3 tools/dev/swd.py counters --watch 2                      # frames, blits, overruns, per second
+python3 tools/dev/swd.py downloads --watch 10                    # where a downloaded file's time goes
 python3 tools/dev/swd.py ikbd-log ikbd.txt --seconds 60          # record the IKBD stream (debug)
 python3 tools/dev/swd.py heap --watch 5 --csv tools/dev/logs/heap.csv
 python3 tools/dev/swd.py shared                                  # the window's shared block
@@ -137,6 +138,14 @@ python3 tools/dev/swd.py program tools/dev/builds/debug/rp.elf   # flash through
 python3 tools/dev/swd.py reset                                   # reset the whole chip, watchdog-style
 python3 tools/dev/swd.py resume                                  # release cores a debugger left halted
 ```
+
+`downloads` reads md-console's `consoleNetTimes` (`console_net.h`), release builds included, and
+prints its sums per file: the fetch's start (the file opened, the request sent), the wait for
+the headers, the body, the main loop noticing the last byte, the close, the rename, the gap to the
+next file (gaps under a second) and the card checks (`f_stat`s of files the cache may lack); since
+boot, or with `--watch SECONDS` over each span. Debug builds log the same for every file (`net:
+N us, K KB/s, start ..., headers ..., body ..., seen ..., close ..., rename ..., gap ...; W
+writes, U us, longest L us; C card checks`).
 
 `counters` reads, without halting: the ST's hellos, the frames published, the blits the ST
 acknowledged, the publishes that gave up waiting for an acknowledgement (`fbAckTimeouts`: expected
