@@ -534,6 +534,7 @@ static bool fetch_want(const console_want_t *w) {
   if (!console_net_fetch(host, dest, w->size, w->crc)) return false;
   s_want = *w;
   s_get = GET_WANT;
+  s_dropped = false;
   return true;
 }
 
@@ -730,12 +731,13 @@ void console_sync_wants(const console_want_t *wants, int n) {
 }
 
 void console_sync_drop(const char *prefix) {
-  if (s_get == GET_WANT && strncmp(s_want.path, prefix, strlen(prefix)) == 0) {
+  /* Asked once a download: it stops when its answer begins. */
+  if (s_get == GET_WANT && !s_dropped && strncmp(s_want.path, prefix, strlen(prefix)) == 0) {
     DPRINTF("sync: dropping %s\n", s_want.path);
     s_dropped = true;
     console_net_cancel();
   }
-  if (s_get1 && strncmp(s_want1.path, prefix, strlen(prefix)) == 0) {
+  if (s_get1 && !s_dropped1 && strncmp(s_want1.path, prefix, strlen(prefix)) == 0) {
     DPRINTF("sync: dropping %s\n", s_want1.path);
     s_dropped1 = true;
     console_net_cancel_on(1);

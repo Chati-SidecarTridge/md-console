@@ -371,18 +371,16 @@ void console_net_poll(void) {
   network_safePoll();
   if (s_state == CONSOLE_NET_JOINING) poll_join();
   if (s_state == CONSOLE_NET_UP && !any_busy()) poll_link();
-  /* The pass's write budget shared: the first download in turn writes
-   * first, the other gets what is left. */
-  uint32_t budget = any_busy() ? write_budget() : 0;
+  /* Each download's write budget asked in turn, the first in turn writing
+   * first: against the frame's deadline the second gets what is left before
+   * it; a fixed budget (after a late frame, in EmuMD) each gets whole, or the
+   * second would starve and a long body's connection be closed by the host. */
   static int s_first;
   for (int k = 0; k < DOWNLOAD_SLOTS; k++) {
     int i = (s_first + k) % DOWNLOAD_SLOTS;
     if (s_slots[i].fetch != CONSOLE_FETCH_BUSY || !use_slot(i)) continue;
-    uint32_t t0 = time_us_32();
-    download_setWriteBudget(budget);
+    download_setWriteBudget(write_budget());
     poll_fetch();
-    uint32_t used = time_us_32() - t0;
-    budget = used < budget ? budget - used : 0;
   }
   s_first = (s_first + 1) % DOWNLOAD_SLOTS;
   update_led();

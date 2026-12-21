@@ -175,7 +175,7 @@ static bool writePendingPiece(void) {
   d->fileCrc = crc32_update(d->fileCrc, d->writeChunk, written);
   d->pending = pbuf_free_header(d->pending, len);
   if (res != FR_OK || written != len) {
-    DPRINTF("Error writing to d->file: %i\n", res);
+    DPRINTF("Error writing to file: %i\n", res);
     if (d->request.complete) {
       fail(DOWNLOAD_TRANSFER_ERROR);
     } else {
@@ -277,7 +277,7 @@ static err_t receiveFile(struct altcp_pcb *conn, struct pbuf *ptr, err_t err) {
   }
 
   if (err != ERR_OK) {
-    DPRINTF("Error receiving d->file: %i\n", err);
+    DPRINTF("Error receiving file: %i\n", err);
     pbuf_free(ptr);
     return ERR_VAL;  // Invalid input or error occurred
   }
@@ -476,11 +476,11 @@ static download_err_t issue(const char *url) {
   // file
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(filename);
-  DPRINTF("Downloading to d->file: %s\n", filename);
+  DPRINTF("Downloading to file: %s\n", filename);
   FRESULT res;
 
   // Close any previously open handle
-  DPRINTF("Closing any previously open d->file\n");
+  DPRINTF("Closing any previously open file\n");
   f_close(&d->file);
 
   // Open file for writing or create if it doesn't exist; a read-only one
@@ -495,7 +495,7 @@ static download_err_t issue(const char *url) {
     DPRINTF("File is locked. Attempting to resolve...\n");
 
     // Try to remove the file and create it again
-    DPRINTF("Removing d->file and creating again\n");
+    DPRINTF("Removing file and creating again\n");
     res = f_unlink(filename);
     if (res == FR_OK || res == FR_NO_FILE) {
       DPRINTF("File removed. Creating again\n");
@@ -504,7 +504,7 @@ static download_err_t issue(const char *url) {
   }
 
   if (res != FR_OK) {
-    DPRINTF("Error opening d->file %s: %i\n", filename, res);
+    DPRINTF("Error opening file %s: %i\n", filename, res);
     return DOWNLOAD_CANNOTOPENFILE_ERROR;
   }
 
@@ -535,7 +535,7 @@ static download_err_t issue(const char *url) {
     DPRINTF("Error initializing the download: %i\n", result);
     res = f_close(&d->file);
     if (res != FR_OK) {
-      DPRINTF("Error closing d->file %s: %i\n", filename, res);
+      DPRINTF("Error closing file %s: %i\n", filename, res);
     }
     return DOWNLOAD_CANNOTSTARTDOWNLOAD_ERROR;
   }
@@ -671,7 +671,7 @@ download_err_t download_finish() {
   // Close the file
   int res = f_close(&d->file);
   if (res != FR_OK) {
-    DPRINTF("Error closing tmp d->file: %i\n", res);
+    DPRINTF("Error closing tmp file: %i\n", res);
     return DOWNLOAD_CANNOTCLOSEFILE_ERROR;
   }
   if (d->expectSize != 0 && (d->fileBytes != d->expectSize || d->fileCrc != d->expectCrc)) {
@@ -712,7 +712,7 @@ download_err_t download_confirm() {
         d->fileUrl.filename);
   }
 
-  DPRINTF("Writing d->file %s\n", fname);
+  DPRINTF("Writing file %s\n", fname);
 
   char tmpFname[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(tmpFname);
@@ -725,10 +725,10 @@ download_err_t download_confirm() {
     res = f_rename(tmpFname, fname);
   }
   if (res != FR_OK) {
-    DPRINTF("Error renaming d->file: %i\n", res);
+    DPRINTF("Error renaming file: %i\n", res);
     return DOWNLOAD_CANNOTRENAMEFILE_ERROR;
   }
-  DPRINTF("Written d->file %s\n", fname);
+  DPRINTF("Written file %s\n", fname);
   return DOWNLOAD_OK;
 }
 
