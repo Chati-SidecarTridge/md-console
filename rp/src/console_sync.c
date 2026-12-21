@@ -301,6 +301,42 @@ void console_sync_mark_walked(void) {
   DPRINTF("sync: the card holds catalogue %lu whole\n", (unsigned long)serial);
 }
 
+/* Where the walk got to: WALK.BIN holds the catalogue's serial and the
+ * letter the walk reached, written as it enters each letter, so a new start
+ * (a power-on, the way back from a game) goes on from there instead of
+ * checking the letters already on the card again from the first. */
+bool console_sync_walk_letter(int *letter) {
+  char path[CONSOLE_PATH_MAX];
+  uint8_t b[5];
+  uint32_t serial, mark;
+  UINT got = 0;
+  FIL f;
+  if (!console_catalog_serial(&serial)) return false;
+  path_of("WALK.BIN", path);
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  f_read(&f, b, sizeof b, &got);
+  f_close(&f);
+  memcpy(&mark, b, sizeof mark);
+  if (got != sizeof b || mark != serial || b[4] >= CONSOLE_LETTERS_MAX) return false;
+  *letter = b[4];
+  return true;
+}
+
+void console_sync_save_walk_letter(int letter) {
+  char path[CONSOLE_PATH_MAX];
+  uint8_t b[5];
+  uint32_t serial;
+  UINT put = 0;
+  FIL f;
+  if (letter < 0 || letter >= CONSOLE_LETTERS_MAX || !console_catalog_serial(&serial)) return;
+  memcpy(b, &serial, sizeof serial);
+  b[4] = (uint8_t)letter;
+  path_of("WALK.BIN", path);
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+  f_write(&f, b, sizeof b, &put);
+  f_close(&f);
+}
+
 static void forget_walked(void) {
   char path[CONSOLE_PATH_MAX];
   path_of("WALKED.BIN", path);

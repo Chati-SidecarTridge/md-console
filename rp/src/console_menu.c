@@ -1838,6 +1838,7 @@ static void background_next_game(void) {
   if (s_bg.li == s_bg.first_li) {
     s_bg.through = true; /* the lap ends once its queue is settled */
   } else {
+    console_sync_save_walk_letter(s_bg.li);
     DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
   }
 }
@@ -1884,8 +1885,14 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       DPRINTF("menu: background not needed, the card holds the catalogue whole\n");
       return;
     }
-    s_bg.first_li = s_bg.li = s_li == READY_ROW ? 0 : s_li;
-    DPRINTF("menu: background from %c\n", console_rail_letter(s_bg.li));
+    /* From where the last walk got to (WALK.BIN), or else the letter in
+     * view; the lap ends when it comes round to its first letter. */
+    int from;
+    bool resumed = console_sync_walk_letter(&from) && from < CONSOLE_LETTERS;
+    if (!resumed) from = s_li == READY_ROW ? 0 : s_li;
+    s_bg.first_li = s_bg.li = from;
+    DPRINTF("menu: background from %c%s\n", console_rail_letter(s_bg.li),
+            resumed ? ", where the last walk got to" : "");
   }
   for (int guard = 0; guard < CONSOLE_LETTERS && s_counts[s_bg.li] <= 0 && !s_bg.through;
        guard++) {

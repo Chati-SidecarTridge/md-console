@@ -59,6 +59,11 @@ bool console_sync_have(const console_want_t *w, bool ask_card);
 bool console_sync_walked(void);
 void console_sync_mark_walked(void);
 
+/* The letter the walk had reached for this catalogue (WALK.BIN), so a new
+ * start goes on from there; saved as the walk enters each letter. */
+bool console_sync_walk_letter(int *letter);
+void console_sync_save_walk_letter(int letter);
+
 /* The letter in view (0..26): its index comes first, then the nearest. */
 void console_sync_focus(int letter);
 
