@@ -87,6 +87,10 @@ console_fetch_t console_net_complete_on(int slot);
 void console_net_cancel_on(int slot);
 uint32_t console_net_bytes_on(int slot);
 
+/* Whether the slot's READY file may be finished (renamed) now: one a pass,
+ * after a frame that was on time, or once it has waited 200 ms. */
+bool console_net_may_finish_on(int slot);
+
 /* Where a file's time goes, summed over the files fetched whole, in µs, read
  * over SWD (tools/dev/swd.py downloads, which knows this order) in release
  * builds too. The gap is from one file's end to the next one's start, only
