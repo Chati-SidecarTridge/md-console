@@ -255,6 +255,50 @@ static void offer_shard(int n) {
   f_closedir(&d);
 }
 
+/* ---- The walk's mark: WALKED.BIN holds the serial of the catalogue whose
+ * games' files (all but the disks) the background walk found on the card, so
+ * a later boot skips the walk (a card's worth of checks, one a frame, for
+ * minutes). A new catalogue has another serial; an eviction deletes it. ---- */
+
+static bool card_serial(uint32_t *serial) {
+  console_catalog_t card;
+  if (!console_catalog_read(&card)) return false;
+  *serial = card.serial;
+  return true;
+}
+
+bool console_sync_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  uint32_t serial, mark = 0;
+  UINT got = 0;
+  FIL f;
+  if (!card_serial(&serial)) return false;
+  path_of("WALKED.BIN", path);
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  f_read(&f, &mark, sizeof mark, &got);
+  f_close(&f);
+  return got == sizeof mark && mark == serial;
+}
+
+void console_sync_mark_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  uint32_t serial;
+  UINT put = 0;
+  FIL f;
+  if (!card_serial(&serial)) return;
+  path_of("WALKED.BIN", path);
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+  f_write(&f, &serial, sizeof serial, &put);
+  f_close(&f);
+  DPRINTF("sync: the card holds catalogue %lu whole\n", (unsigned long)serial);
+}
+
+static void forget_walked(void) {
+  char path[CONSOLE_PATH_MAX];
+  path_of("WALKED.BIN", path);
+  f_unlink(path);
+}
+
 /* Below the margin, a few shard folders a pass; after the last, the oldest
  * batch goes. */
 static void removal_step(void) {
@@ -275,6 +319,7 @@ static void removal_step(void) {
     if (f_stat(path, &fi) == FR_OK && f_unlink(path) == FR_OK) s_free += fi.fsize;
   }
   memset(s_present, 0, sizeof s_present); /* some of them are gone */
+  if (s_evict.count) forget_walked();
   DPRINTF("sync: removed %u old files, %lu MB free\n", (unsigned)s_evict.count,
           (unsigned long)(s_free >> 20));
   if (s_evict.count == 0) { /* nothing left to remove: the card is full */

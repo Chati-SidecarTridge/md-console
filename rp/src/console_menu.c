@@ -1771,6 +1771,7 @@ static const int8_t k_bg_files[] = {AHEAD_TIL, AHEAD_PIC, AHEAD_MNU, AHEAD_TXT, 
 #define BG_FILES ((int)(sizeof k_bg_files / sizeof *k_bg_files))
 static struct {
   bool started, done;
+  bool missed;      /* a file skipped (it failed): the lap leaves no mark */
   int first_li;     /* where the lap started */
   int li, k;        /* the game the walk is at */
   bool loaded;      /* its record read */
@@ -1793,7 +1794,9 @@ static void background_next_game(void) {
   s_bg.li = (s_bg.li + 1) % CONSOLE_LETTERS;
   if (s_bg.li == s_bg.first_li) {
     s_bg.done = true;
-    DPRINTF("menu: background done, every game's files on the card\n");
+    DPRINTF("menu: background done%s\n",
+            s_bg.missed ? ", some files failed" : ", every game's files on the card");
+    if (!s_bg.missed) console_sync_mark_walked();
   } else {
     DPRINTF("menu: background at %c\n", console_rail_letter(s_bg.li));
   }
@@ -1804,6 +1807,11 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
   if (console_sync_busy()) return; /* the lists first: the walk needs them all */
   if (!s_bg.started) {
     s_bg.started = true;
+    if (console_sync_walked()) {
+      s_bg.done = true;
+      DPRINTF("menu: background not needed, the card holds the catalogue whole\n");
+      return;
+    }
     s_bg.first_li = s_bg.li = s_li == READY_ROW ? 0 : s_li;
     DPRINTF("menu: background from %c\n", console_rail_letter(s_bg.li));
   }
@@ -1850,6 +1858,7 @@ static void background_wants(console_want_t *w, int *n, uint32_t now) {
       }
       return;
     }
+    if (!console_sync_have(&x, false) && console_sync_failed(x.path, now)) s_bg.missed = true;
     if (console_sync_have(&x, false) || console_sync_failed(x.path, now)) {
       s_bg.file++; /* it arrived, or it failed: on to the next */
       s_bg.checked = false;

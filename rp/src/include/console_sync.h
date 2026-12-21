@@ -53,6 +53,12 @@ bool console_sync_failed(const char *path, uint32_t now_ms);
  * the card is asked when it is not known yet (one f_stat). */
 bool console_sync_have(const console_want_t *w, bool ask_card);
 
+/* True when the background walk found every game's files of the card's
+ * catalogue on the card and nothing was evicted since (WALKED.BIN); the
+ * walk then marks it, once, with console_sync_mark_walked(). */
+bool console_sync_walked(void);
+void console_sync_mark_walked(void);
+
 /* The letter in view (0..26): its index comes first, then the nearest. */
 void console_sync_focus(int letter);
 
