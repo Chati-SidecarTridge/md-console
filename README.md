@@ -17,6 +17,15 @@ press fire. The Multi-device fetches the game's disks over Wi-Fi and boots it st
 away. No floppies to swap, no files to hunt for, and your saves stay on the microSD
 card.
 
+We have tested thousands of games with the Multi-device, and patched each game that
+failed. We tested them on TOS 1.04 for the Atari ST and Mega ST, and TOS 1.62 for the
+Atari STe. We recommend at least **1 MB of memory** in the computer.
+
+The games are the ones cracked and packed by legendary crackers and demoscene crews:
+Adrenalin, Automation, Cynix, D-Bug, FOF, Medway Boys, Pompey Pirates, Superior and
+others. We truly think their intros and cracktros are sometimes more worthy than some of
+the games on the disks.
+
 > Learn how to install and use it:
 > <https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/games-console/>
 
