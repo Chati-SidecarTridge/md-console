@@ -1,0 +1,137 @@
+// units: rp/src/console_search.c rp/src/console_content.c rp/src/crc32.c
+/* The quick search: titles matched without case on any part; the title
+ * file built from content_fixture.py's letter indexes (B holds B17 Flying
+ * Fortress and Baal, the other letters nothing), then scanned for queries.
+ * FatFs stands in below over the host's files, as in test_console_content.c. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "console_content.h"
+#include "console_search.h"
+#include "ff.h"
+#include "pico/time.h"
+#include "test.h"
+
+#define ROOT "build/content_fixture"
+
+uint32_t time_us_32(void) { return 0; } /* every scan runs to its end */
+
+static void host_path(char *out, size_t n, const char *path) { snprintf(out, n, "%s%s", ROOT, path); }
+
+FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
+  char host[256];
+  host_path(host, sizeof host, path);
+  fp->host = NULL;
+  fp->data = NULL;
+  if (mode & FA_WRITE) {
+    fp->host = fopen(host, "wb");
+    return fp->host ? FR_OK : FR_NO_FILE;
+  }
+  FILE *f = fopen(host, "rb");
+  if (!f) return FR_NO_FILE;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  BYTE *data = malloc(n > 0 ? (size_t)n : 1u);
+  size_t got = fread(data, 1, (size_t)n, f);
+  fclose(f);
+  fp->data = data;
+  fp->size = (FSIZE_t)got;
+  fp->pos = 0;
+  return FR_OK;
+}
+FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+  UINT left = fp->size - fp->pos;
+  *br = btr < left ? btr : left;
+  memcpy(buff, fp->data + fp->pos, *br);
+  fp->pos += *br;
+  return FR_OK;
+}
+FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
+  if (fp->host) return fseek(fp->host, (long)ofs, SEEK_SET) == 0 ? FR_OK : FR_DISK_ERR;
+  fp->pos = ofs <= fp->size ? ofs : fp->size;
+  return FR_OK;
+}
+FRESULT f_close(FIL *fp) {
+  if (fp->host) fclose(fp->host);
+  fp->host = NULL;
+  free((void *)fp->data);
+  fp->data = NULL;
+  return FR_OK;
+}
+FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
+  *bw = (UINT)fwrite(buff, 1, btw, fp->host);
+  return *bw == btw ? FR_OK : FR_DISK_ERR;
+}
+FRESULT f_stat(const char *path, FILINFO *fno) {
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return FR_NO_FILE;
+  fno->fsize = f.size;
+  f_close(&f);
+  return FR_OK;
+}
+FRESULT f_unlink(const char *path) {
+  char host[256];
+  host_path(host, sizeof host, path);
+  return remove(host) == 0 ? FR_OK : FR_NO_FILE;
+}
+FRESULT f_rename(const char *from, const char *to) {
+  char a[256], b[256];
+  host_path(a, sizeof a, from);
+  host_path(b, sizeof b, to);
+  return rename(a, b) == 0 ? FR_OK : FR_NO_FILE;
+}
+
+static int search(const char *q, console_hit_t *hits, int max) {
+  bool done = false;
+  int n = 0;
+  console_search_start(q, hits, max);
+  for (int i = 0; i < 100 && !done; i++) n = console_search_poll(1000, &done);
+  return n;
+}
+
+int main(void) {
+  /* Matching. */
+  CHECK(console_title_matches("B17 Flying Fortress", "fly"));
+  CHECK(console_title_matches("B17 Flying Fortress", "17 F"));
+  CHECK(console_title_matches("Baal", "BAAL"));
+  CHECK(!console_title_matches("Baal", "baals"));
+  CHECK(!console_title_matches("Baal", ""));
+  CHECK(console_title_matches("The Pawn", "pawn"));
+
+  /* The file, built a few records a frame, then current for that serial. */
+  console_content_init("/console");
+  char path[CONSOLE_PATH_MAX];
+  console_content_file_path("SEARCH.BIN", path);
+  f_unlink(path);
+  CHECK(!console_search_ready());
+  for (int i = 0; i < 200 && !console_search_ready(); i++) console_search_keep(7);
+  CHECK(console_search_ready());
+  FILINFO fi;
+  CHECK_EQ(f_stat(path, &fi), FR_OK);
+  CHECK_EQ(fi.fsize, 16u + 2u * 44u); /* B's two games */
+  console_search_keep(7);
+  CHECK(console_search_ready());
+
+  /* Queries. */
+  console_hit_t hits[4];
+  CHECK_EQ(search("fly", hits, 4), 1);
+  CHECK_EQ(hits[0].li, 2); /* B */
+  CHECK_EQ(hits[0].pos, 0);
+  CHECK(strcmp(hits[0].title, "B17 Flying Fortress") == 0);
+  CHECK_EQ(search("baal", hits, 4), 1);
+  CHECK_EQ(hits[0].pos, 1);
+  CHECK_EQ(search("b", hits, 4), 2);
+  CHECK_EQ(search("b", hits, 1), 1); /* no more than the window keeps */
+  CHECK_EQ(search("zzz", hits, 4), 0);
+  CHECK_EQ(search("", hits, 4), 0);
+
+  /* Another catalogue: the file is built again. */
+  console_search_keep(8);
+  CHECK(!console_search_ready());
+  for (int i = 0; i < 200 && !console_search_ready(); i++) console_search_keep(8);
+  CHECK(console_search_ready());
+  f_unlink(path);
+  TEST_END();
+}

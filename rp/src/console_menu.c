@@ -24,6 +24,7 @@
 #include "console_input.h"
 #include "console_layout.h"
 #include "console_net.h"
+#include "console_search.h"
 #include "console_sync.h"
 #include "console_sound.h"
 #include "constants.h"
@@ -175,7 +176,7 @@ static uint32_t s_tick;
  * the one shown, and the disks' state (a stand-in until downloads exist: the
  * disks "arrive" over two seconds each, so the action bar's states show). */
 /* MODE_LAUNCH: the launch screen, over the preview's picture. */
-typedef enum { MODE_BROWSE, MODE_PREVIEW, MODE_LAUNCH } menu_mode_t;
+typedef enum { MODE_BROWSE, MODE_PREVIEW, MODE_LAUNCH, MODE_SEARCH } menu_mode_t;
 static menu_mode_t s_mode = MODE_BROWSE;
 #define SHOTS_MAX 3
 static const char *s_shot_kind[SHOTS_MAX];
@@ -540,7 +541,13 @@ static void act_launch(const console_action_t *a) {
   }
 }
 
+static void search_act(const console_action_t *a, uint32_t now);
+
 static void act(const console_action_t *a, uint32_t now) {
+  if (s_mode == MODE_SEARCH) {
+    search_act(a, now);
+    return;
+  }
   if (s_mode == MODE_LAUNCH) {
     act_launch(a);
     return;
@@ -698,6 +705,146 @@ static void random_game(uint32_t now) {
   DPRINTF("menu: random game, at %c %d\n", letter(), s_focus + 1);
 }
 
+/* ---- The quick search (TAB): a window over the hero where the user types
+ * part of a title; the matches below, up and down through them, Return (or
+ * fire) shows the game as F2 does; Esc or TAB closes it. The titles come
+ * from the card's title file (console_search.c); the matches live in the
+ * hero scroll's strip, which the search does not need while it is open. ---- */
+
+#define SEARCH_HITS 64
+#define SEARCH_LINES 7 /* matches on screen */
+#define SEARCH_SCAN_US 3000u
+_Static_assert(SEARCH_HITS * sizeof(console_hit_t) <= sizeof s_mem.browse.strip,
+               "the matches must fit in the strip");
+static struct {
+  char query[CONSOLE_SEARCH_QUERY_MAX + 1];
+  int len, n, sel, top;
+  bool done, logged;
+} s_find;
+#define s_hits ((console_hit_t *)s_strip)
+
+static void search_restart(void) {
+  s_find.sel = s_find.top = s_find.n = 0;
+  s_find.done = false;
+  s_find.logged = false;
+  console_search_start(s_find.query, s_hits, SEARCH_HITS);
+}
+
+static void open_search(void) {
+  memset(&s_find, 0, sizeof s_find);
+  s_strip_first = -1; /* the strip holds matches from now on */
+  s_strip_rows = 0;
+  s_mode = MODE_SEARCH;
+  search_restart();
+  console_sound_effect(CONSOLE_SND_OPEN, 0);
+  DPRINTF("menu: search open\n");
+}
+
+static void close_search(void) {
+  console_search_stop();
+  s_strip_first = -1; /* the scroll refills it */
+  s_strip_rows = 0;
+  s_mode = MODE_BROWSE;
+}
+
+static void pick_search(uint32_t now) {
+  if (s_find.sel >= s_find.n) {
+    console_sound_effect(CONSOLE_SND_DENIED, 0);
+    return;
+  }
+  console_hit_t hit = s_hits[s_find.sel];
+  close_search();
+  if (hit.li >= CONSOLE_LETTERS || hit.pos >= s_counts[hit.li]) return; /* a list changed */
+  go_to(hit.li, hit.pos, now);
+  DPRINTF("menu: search picked %c %d, %s\n", console_rail_letter(hit.li), hit.pos + 1, hit.title);
+}
+
+/* The keys the search window takes: what types, and its own keys (the
+ * arrows and fire go on to the list; F1 stays the music). */
+static bool search_owns(uint8_t scancode) {
+  return scancode == CONSOLE_SCAN_ESC || scancode == CONSOLE_SCAN_TAB ||
+         scancode == CONSOLE_SCAN_RETURN || scancode == CONSOLE_SCAN_BACKSPACE ||
+         console_key_char(scancode, st_session_country()) != 0;
+}
+
+/* A key while the window is open: true when the search took it. */
+static bool search_key(uint8_t scancode, uint32_t now) {
+  if (scancode == CONSOLE_SCAN_ESC || scancode == CONSOLE_SCAN_TAB) {
+    close_search();
+    console_sound_effect(CONSOLE_SND_BACK, 0);
+    DPRINTF("menu: search closed\n");
+    return true;
+  }
+  if (scancode == CONSOLE_SCAN_RETURN) {
+    pick_search(now);
+    return true;
+  }
+  if (scancode == CONSOLE_SCAN_BACKSPACE) {
+    if (s_find.len > 0) s_find.query[--s_find.len] = '\0';
+    search_restart();
+    return true;
+  }
+  char c = console_key_char(scancode, st_session_country());
+  if (!c) return false; /* the arrows, for the list */
+  if (s_find.len < CONSOLE_SEARCH_QUERY_MAX) {
+    s_find.query[s_find.len++] = c;
+    s_find.query[s_find.len] = '\0';
+    search_restart();
+  }
+  return true;
+}
+
+/* Up and down through the matches, fire shows the one marked. */
+static void search_act(const console_action_t *a, uint32_t now) {
+  if (a->button == CONSOLE_UP && s_find.sel > 0) s_find.sel--;
+  if (a->button == CONSOLE_DOWN && s_find.sel + 1 < s_find.n) s_find.sel++;
+  if (a->button == CONSOLE_FIRE) pick_search(now);
+}
+
+static void search_frame(void) {
+  if (!s_find.done) {
+    s_find.n = console_search_poll(SEARCH_SCAN_US, &s_find.done);
+    if (!console_search_ready() && s_find.len) search_restart(); /* the file arrives */
+  }
+  if (s_find.done && !s_find.logged && s_find.len) {
+    s_find.logged = true;
+    DPRINTF("menu: search \"%s\", %d found\n", s_find.query, s_find.n);
+  }
+}
+
+static void draw_search(void) {
+  const int x0 = 8, y0 = 6, w = W - 16, h = 118;
+  fb_fill_rect(x0, y0, w, h, s_ground);
+  console_draw_dither(x0, y0, w, 1, s_quiet);
+  console_draw_dither(x0, y0 + h - 1, w, 1, s_quiet);
+  char line[64];
+  snprintf(line, sizeof line, "Find: %s_", s_find.query);
+  console_draw_text(line, x0 + 8, y0 + 8, 1, 15, -1);
+  if (s_find.sel < s_find.top) s_find.top = s_find.sel;
+  if (s_find.sel >= s_find.top + SEARCH_LINES) s_find.top = s_find.sel - SEARCH_LINES + 1;
+  for (int i = 0; i < SEARCH_LINES && s_find.top + i < s_find.n; i++) {
+    int k = s_find.top + i;
+    snprintf(line, sizeof line, "%s%s", k == s_find.sel ? "> " : "  ", s_hits[k].title);
+    console_draw_small(line, x0 + 8, y0 + 24 + i * 10, k == s_find.sel ? 15 : s_quiet);
+  }
+  const char *status;
+  char count[48];
+  if (!console_search_ready()) {
+    status = "Getting the titles ready...";
+  } else if (!s_find.len) {
+    status = "Type part of a title.";
+  } else if (!s_find.done) {
+    status = "Searching...";
+  } else if (!s_find.n) {
+    status = "No game found.";
+  } else {
+    snprintf(count, sizeof count, "%s%d found. Return: show it. Esc: close.",
+             s_find.n == SEARCH_HITS ? "Over " : "", s_find.n);
+    status = count;
+  }
+  console_draw_small(status, x0 + 8, y0 + h - 14, s_quiet);
+}
+
 /* ESC: back to Booster. The card is left quiet first: a download in flight
  * is stopped and its file closed, the launch screen's copy closed, the
  * recency written; then Booster becomes the boot app and the RP restarts
@@ -714,6 +861,14 @@ static void back_to_booster(void) {
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
+    if (s_mode == MODE_SEARCH && search_owns(k.scancode)) {
+      if (k.is_press) search_key(k.scancode, now);
+      continue; /* the arrows go on to the list, below */
+    }
+    if (k.scancode == CONSOLE_SCAN_TAB) {
+      if (k.is_press && s_mode == MODE_BROWSE) open_search();
+      continue;
+    }
     if (k.scancode == CONSOLE_SCAN_ESC) {
       if (k.is_press) back_to_booster();
       continue;
@@ -1217,6 +1372,7 @@ static const char *const k_hints[] = {
     "The game you played last waits in the * row.",
     "A letter key jumps to its games; a digit to 0.",
     "F2: a random game from the whole catalogue.",
+    "TAB: find a game by typing part of its name.",
     "F1: music on or off. Esc: back to Booster.",
 };
 #define HINTS ((uint32_t)(sizeof k_hints / sizeof *k_hints))
@@ -1650,7 +1806,7 @@ static int s_nscreen; /* how many of the wants the screen shows */
 static int wants(console_want_t *w, uint32_t now) {
   int n = 0;
   char path[CONSOLE_WANT_PATH];
-  if (s_mode != MODE_BROWSE) {
+  if (s_mode == MODE_PREVIEW || s_mode == MODE_LAUNCH) {
     n = preview_wants(w, n);
     s_nscreen = n;
     ahead_wants(w, &n, now);
@@ -1720,7 +1876,7 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
     return;
   }
   char path[CONSOLE_WANT_PATH];
-  if (s_mode != MODE_BROWSE) {
+  if (s_mode == MODE_PREVIEW || s_mode == MODE_LAUNCH) {
     if (s_shots && !s_shot_loaded) {
       shot_path(path, s_shot_kind[s_shot]);
       if (strcmp(path, a->path) == 0) {
@@ -1760,10 +1916,27 @@ static void arrived(const console_arrival_t *a, uint32_t now) {
 /* The cache kept in step with the host, and the download's next file
  * (console_sync.c): the letter in view and what the screen lacks first.
  * Debug builds then fetch NETTEST.TXT's test downloads. */
+/* The title file kept in step with the catalogue, once the catalogue is up
+ * to date: its serial read again each time the sync goes quiet. */
+static void keep_titles(void) {
+  static bool was_busy = true;
+  static bool have_serial;
+  static uint32_t serial;
+  bool busy = console_sync_busy() || s_no_card;
+  if (!busy && was_busy) {
+    console_catalog_t cat;
+    have_serial = console_catalog_read(&cat);
+    serial = cat.serial;
+  }
+  was_busy = busy;
+  if (!busy && have_serial) console_search_keep(serial);
+}
+
 static void fetch_lists(uint32_t now) {
   console_want_t w[CONSOLE_WANTS_MAX];
   console_sync_focus(s_li == READY_ROW ? 0 : s_li);
   fill_ahead();
+  keep_titles();
   int n = wants(w, now);
   console_sync_wants(w, n);
   /* One download at a time: a file fetched ahead (or a tune) gives way to
@@ -1812,6 +1985,13 @@ void console_menu_frame(void) {
       console_sound_effect(CONSOLE_SND_READY, 0);
     }
     draw_preview(now);
+    publish();
+    return;
+  }
+  if (s_mode == MODE_SEARCH) {
+    search_frame();
+    draw();
+    draw_search();
     publish();
     return;
   }

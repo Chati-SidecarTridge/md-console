@@ -181,3 +181,11 @@ char console_key_row(uint8_t scancode, uint8_t country) {
   if (scancode < 0x10 || scancode >= 0x33) return 0;
   return k_qwerty[scancode - 0x10];
 }
+
+char console_key_char(uint8_t scancode, uint8_t country) {
+  if (scancode >= 0x02 && scancode <= 0x0A) return (char)('1' + scancode - 0x02);
+  if (scancode == 0x0B) return '0';
+  if (scancode == CONSOLE_SCAN_FIRE) return ' ';
+  char c = console_key_row(scancode, country);
+  return c >= 'A' ? c : 0;
+}

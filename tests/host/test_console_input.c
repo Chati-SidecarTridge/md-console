@@ -209,6 +209,15 @@ static void key_rows(void) {
   int letters = 0;
   for (int s = 0; s < 128; s++) letters += console_key_row((uint8_t)s, 3) >= 'A';
   CHECK_EQ(letters, 26);
+  /* What the search box types: digits as digits, space, letters as above. */
+  CHECK_EQ(console_key_char(0x02, 3), '1');
+  CHECK_EQ(console_key_char(0x0A, 3), '9');
+  CHECK_EQ(console_key_char(0x0B, 3), '0');
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_FIRE, 3), ' ');
+  CHECK_EQ(console_key_char(0x1E, 3), 'A');
+  CHECK_EQ(console_key_char(0x15, 1), 'Z');
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_RETURN, 3), 0);
+  CHECK_EQ(console_key_char(CONSOLE_SCAN_TAB, 3), 0);
 }
 
 int main(void) {

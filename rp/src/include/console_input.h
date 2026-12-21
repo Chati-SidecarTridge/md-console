@@ -30,7 +30,10 @@ typedef enum {
 #define CONSOLE_SCAN_FIRE 0x39u
 #define CONSOLE_SCAN_MUSIC 0x3Bu  /* F1: the music off and on */
 #define CONSOLE_SCAN_RANDOM 0x3Cu /* F2: a random game of the catalogue */
-#define CONSOLE_SCAN_ESC 0x01u    /* Esc: back to Booster */
+#define CONSOLE_SCAN_ESC 0x01u    /* Esc: back to Booster (in the search: close) */
+#define CONSOLE_SCAN_TAB 0x0Fu    /* Tab: the quick search */
+#define CONSOLE_SCAN_RETURN 0x1Cu /* Return: the search's match */
+#define CONSOLE_SCAN_BACKSPACE 0x0Eu
 
 /* TOS countries whose keyboards put letters elsewhere (os_conf >> 1). */
 #define CONSOLE_COUNTRY_GERMANY 1u
@@ -42,6 +45,10 @@ typedef enum {
  * keyboard of TOS's country (QWERTZ for Germany and Switzerland, AZERTY for
  * France, QWERTY otherwise), '0' for a digit, 0 for any other key. */
 char console_key_row(uint8_t scancode, uint8_t country);
+
+/* The character a key types in the search box: 'A'..'Z' as console_key_row()
+ * reads the letters, '0'..'9' for the digits, ' ' for space; 0 otherwise. */
+char console_key_char(uint8_t scancode, uint8_t country);
 
 /* Repeat timing, in milliseconds. A held direction repeats after
  * CONSOLE_REPEAT_DELAY_MS; up and down every CONSOLE_REPEAT_UPDOWN_MS; left

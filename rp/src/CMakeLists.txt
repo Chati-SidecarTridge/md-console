@@ -139,6 +139,7 @@ target_sources(${PROJECT_NAME} PRIVATE
         console_net.c
         console_sound.c
         console_sync.c
+        console_search.c
         console_ym.c
         ym_ring.c
         fb.c
