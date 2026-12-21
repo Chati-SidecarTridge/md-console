@@ -34,6 +34,9 @@ typedef enum {
 #define CONSOLE_SCAN_TAB 0x0Fu    /* Tab: the quick search */
 #define CONSOLE_SCAN_RETURN 0x1Cu /* Return: the search's match */
 #define CONSOLE_SCAN_BACKSPACE 0x0Eu
+#define CONSOLE_SCAN_LSHIFT 0x2Au  /* with Control and S: the intro again */
+#define CONSOLE_SCAN_CONTROL 0x1Du
+#define CONSOLE_SCAN_S 0x1Fu       /* the key, whatever the country's letter */
 
 /* TOS countries whose keyboards put letters elsewhere (os_conf >> 1). */
 #define CONSOLE_COUNTRY_GERMANY 1u

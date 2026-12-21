@@ -60,8 +60,8 @@
  * focus rests: down to where the picture's last row meets the title's band,
  * a pause, back up, a pause, and so on. */
 #define HERO_PAN_MAX (CONSOLE_PIC_H - HERO_TEXT_Y) /* 96 */
-#define HERO_PAN_FRAMES 2        /* a row every second frame, steady */
-#define HERO_PAN_PAUSE_FRAMES 100 /* two seconds at each end */
+#define HERO_PAN_MS 40           /* a row every 40 ms (25 a second), by the clock: */
+#define HERO_PAN_PAUSE_MS 2000   /* even whether frames come at 50 or 25 a second */
 #define HERO_STRIP_ROWS 16       /* rows read ahead of the scroll, one open */
 /* A picture change cuts to the new picture and its palette in one frame
  * (0), which feels faster when browsing, or fades the palette out and in
@@ -142,7 +142,7 @@ static int s_scroll, s_slide;
 static uint32_t s_focus_at; /* when the focus last changed */
 static int s_hero_top;        /* the picture's row at the hero's top */
 static int s_hero_dir;        /* 1 down, -1 up, 0 stopped */
-static int s_hero_wait;       /* frames before it moves next */
+static uint32_t s_hero_next;  /* when it moves next (now_ms()) */
 static int s_strip_first = -1; /* the picture's rows the strip holds */
 static int s_strip_rows;
 static uint32_t s_fires;
@@ -349,7 +349,7 @@ static void show_game(int k) {
                                         &roles);
   s_hero_top = 0;
   s_hero_dir = 1;
-  s_hero_wait = HERO_PAN_PAUSE_FRAMES;
+  s_hero_next = now_ms() + HERO_PAN_PAUSE_MS;
   s_strip_first = -1;
   s_strip_rows = 0;
   if (s_hero_picture) {
@@ -453,6 +453,7 @@ static int s_intro_landed;    /* the hops whose bounce was heard */
 static bool s_intro_jingled;  /* the jingle after the last one */
 #define INTRO_JINGLE_AFTER_MS 150 /* the last bounce heard first */
 static bool s_intro_music;    /* the music's state to give back */
+static bool s_lshift, s_control; /* held: with S, the intro again */
 
 void console_menu_intro(void) { s_intro = INTRO_ARMED; }
 
@@ -461,6 +462,7 @@ static void intro_start(void) {
   s_intro_at = now_ms();
   s_intro_landed = 0;
   s_intro_jingled = false;
+  s_lshift = s_control = false; /* their releases go to the intro */
   s_intro_music = console_sound_music_on();
   console_sound_music_now(false); /* the thuds alone; the music with the menu */
   DPRINTF("menu: intro\n");
@@ -971,6 +973,14 @@ static void back_to_booster(void) {
 static void read_controls(uint32_t now) {
   ikbd_key_event_t k;
   while (ikbd_pop_key(&k)) {
+    /* Left Shift + Control + S while browsing: the logo's intro again. */
+    if (k.scancode == CONSOLE_SCAN_LSHIFT) s_lshift = k.is_press;
+    if (k.scancode == CONSOLE_SCAN_CONTROL) s_control = k.is_press;
+    if (k.is_press && k.scancode == CONSOLE_SCAN_S && s_lshift && s_control &&
+        s_mode == MODE_BROWSE && !s_confirm) {
+      intro_start();
+      return; /* the keys after it are the intro's */
+    }
     if (s_mode == MODE_SEARCH && search_owns(k.scancode)) {
       if (k.is_press) search_key(k.scancode, now);
       continue; /* the arrows go on to the list, below */
@@ -1080,12 +1090,12 @@ static bool strip_has(int r) {
   return r >= s_strip_first && r < s_strip_first + s_strip_rows;
 }
 
-static void pan_hero(void) {
+static void pan_hero(uint32_t now) {
   if (!s_has_shown || !s_hero_picture || s_hero_dir == 0) return;
   int need = pan_needed_row();
   bool beyond = need >= CONSOLE_PIC_H; /* under the band: nothing to read */
-  if (s_hero_wait > 0) {
-    s_hero_wait--;
+  if ((int32_t)(now - s_hero_next) < 0) {
+    /* not yet: this frame may fill the strip */
   } else if (beyond || strip_has(need)) {
     const size_t row = CONSOLE_PIC_ROW_BYTES;
     if (s_hero_dir > 0) {
@@ -1098,11 +1108,14 @@ static void pan_hero(void) {
       memcpy(s_hero, s_strip + (need - s_strip_first) * row, row);
     }
     s_hero_top += s_hero_dir;
-    s_hero_wait = HERO_PAN_FRAMES - 1;
+    /* A row a step, one step a frame: a late frame is not caught up with a
+     * jump, the next step keeps the pace from here. */
+    s_hero_next += HERO_PAN_MS;
+    if ((int32_t)(now - s_hero_next) >= 0) s_hero_next = now + HERO_PAN_MS;
     if (s_hero_top == HERO_PAN_MAX || s_hero_top == 0) {
       DPRINTF("menu: hero at row %d\n", s_hero_top);
       s_hero_dir = -s_hero_dir;
-      s_hero_wait = HERO_PAN_PAUSE_FRAMES;
+      s_hero_next = now + HERO_PAN_PAUSE_MS;
     }
     return;
   }
@@ -2187,7 +2200,7 @@ void console_menu_frame(void) {
       !console_input_holding(&s_input) && now - s_focus_at >= HERO_DWELL_MS) {
     change_picture(SWAP_HERO, 0);
   }
-  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero();
+  if (s_swap == SWAP_NONE && s_fade == 0 && want == s_hero_for) pan_hero(now);
   draw();
   publish();
 }

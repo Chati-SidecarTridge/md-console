@@ -21,7 +21,6 @@
 #include "network.h"
 #include "console_sync.h"
 #include "pico/stdlib.h"
-#include "profile.h"
 
 /* A join gets this long to reach an address, and is started again this many
  * times after a failure that may pass (no answer, no such network yet); a
@@ -36,14 +35,18 @@
  * the release gate. At least one piece of two sectors goes each pass. */
 /* The card writes a pass may spend on a download's body. After a frame
  * that was on time (the publish waited for the ST), whatever is left before
- * the next frame's acknowledgement, once the pass's own work (estimated,
- * console_net_frame_work()) and a margin are kept for it; after a late one,
- * that frame is lost anyway: a fixed budget. */
+ * the acknowledgement 40 ms after the last one, once the pass's own work
+ * (estimated, console_net_frame_work()) and a margin are kept for it: while
+ * a download writes, the menu may drop to 25 frames a second, never lower,
+ * and the downloads keep most of their speed. After a late frame, a fixed
+ * budget. */
 #define WRITE_BUDGET_US 5000u
-#define FRAME_US (PROFILE_VBLS_A_FRAME * 20000u)
+#define WRITE_FRAME_US 40000u /* the menu's floor while writing: 25 fps */
 #define FRAME_MARGIN_US 2000u  /* the transpose's spread, interrupts */
 #define ON_TIME_WAIT_US 200u   /* a publish that waited this long was on time */
-static uint32_t s_work_us = 10000u; /* the pass's own work: rises at once, falls slowly */
+static uint32_t s_work_us = 10000u; /* the pass's own work: rises at once, falls back
+                                       a quarter of the way a pass, so one slow pass
+                                       holds the writes back only a few frames */
 
 static console_net_state_t s_state = CONSOLE_NET_OFF;
 static const char *s_status = "No Wi-Fi set up";
@@ -275,7 +278,7 @@ static uint32_t write_budget(void) {
   uint32_t ack, waited;
   fb_publish_timing(&ack, &waited);
   if (waited < ON_TIME_WAIT_US) return WRITE_BUDGET_US;
-  int32_t left = (int32_t)(ack + FRAME_US - time_us_32()) - (int32_t)s_work_us -
+  int32_t left = (int32_t)(ack + WRITE_FRAME_US - time_us_32()) - (int32_t)s_work_us -
                  (int32_t)FRAME_MARGIN_US;
   return left > 0 ? (uint32_t)left : 0;
 }
@@ -293,7 +296,7 @@ void console_net_poll(void) {
 }
 
 void console_net_frame_work(uint32_t us) {
-  s_work_us = us > s_work_us ? us : s_work_us - (s_work_us - us) / 16;
+  s_work_us = us > s_work_us ? us : s_work_us - (s_work_us - us) / 4;
 }
 
 console_net_state_t console_net_state(void) { return s_state; }
