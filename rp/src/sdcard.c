@@ -98,9 +98,24 @@ sdcard_status_t sdcard_ensureFolder(const char *folderName) {
     return SDCARD_INIT_OK;
   }
 
-  FRESULT fres = f_mkdir(folderName);
-  if (fres != FR_OK) {
-    DPRINTF("Error creating the folder.\n");
+  /* Every missing level, outermost first: "/games/console" with no
+   * "/games" yet makes both. */
+  char path[256];
+  snprintf(path, sizeof path, "%s", folderName);
+  FRESULT fres = FR_OK;
+  for (char *p = path + 1;; p++) {
+    if (*p != '/' && *p != '\0') continue;
+    char end = *p;
+    if (p[-1] != '/') { /* an empty level ("//", a trailing "/") makes nothing */
+      *p = '\0';
+      fres = f_mkdir(path);
+      *p = end;
+      if (fres != FR_OK && fres != FR_EXIST) break;
+    }
+    if (end == '\0') break;
+  }
+  if ((fres != FR_OK && fres != FR_EXIST) || !sdcard_dirExist(folderName)) {
+    DPRINTF("Error creating the folder %s (%d).\n", folderName, (int)fres);
     return SDCARD_CREATE_FOLDER_ERROR;
   }
   DPRINTF("Folder created.\n");
