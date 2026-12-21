@@ -192,59 +192,110 @@ static uint32_t s_ended_us;   /* the last file's end, 0 before the first */
 static uint32_t s_checks_at;  /* consoleNetTimes.checks at the last file's end */
 static uint32_t s_gap_us;     /* from it to this file's start, 0 if longer than 1 s */
 
+/* The ready file renamed into place: an older one there goes first, only
+ * when there is one; its folders are made only when the rename finds none. */
+static bool rename_into_place(const char *tmp, const char *dest) {
+  FRESULT res = f_rename(tmp, dest);
+  if (res == FR_NO_PATH) {
+    make_parents(dest); /* a shard folder the card has not needed before */
+    res = f_rename(tmp, dest);
+  }
+  if (res == FR_EXIST) {
+    f_unlink(dest);
+    res = f_rename(tmp, dest);
+  }
+  if (res != FR_OK) {
+    DPRINTF("net: cannot rename %s to %s (%d)\n", tmp, dest, res);
+    f_unlink(tmp);
+  }
+  return res == FR_OK;
+}
+
+/* A file whole and checked, waiting for its rename (console_net_complete()),
+ * and what its log line and timers need then: on the heap while it waits,
+ * since the debug build has no static room for its two paths. */
+typedef struct {
+  char tmp[DOWNLOAD_BUFFLINE_SIZE], dest[DOWNLOAD_BUFFLINE_SIZE];
+  download_stats_t st;
+  uint32_t started, sent, seen, closed, gap;
+} ready_t;
+static ready_t *s_ready;
+
 static void poll_fetch(void) {
   download_poll_t r = download_poll();
   if (r == DOWNLOAD_POLL_CONTINUE) return;
   uint32_t seen = time_us_32();
   download_err_t err = download_finish();
   uint32_t closed = time_us_32();
-  if (r == DOWNLOAD_POLL_COMPLETED && err == DOWNLOAD_OK) {
-    err = download_confirm();
-    if (err == DOWNLOAD_CANNOTRENAMEFILE_ERROR) {
-      make_parents(s_dest); /* a shard folder the card has not needed before */
-      err = download_confirm();
-    }
-  }
-  uint32_t renamed = time_us_32();
-  s_ended_us = renamed ? renamed : 1u;
-  if (err != DOWNLOAD_OK) {
+  s_ended_us = seen ? seen : 1u; /* the next request may go out from here */
+  if (r != DOWNLOAD_POLL_COMPLETED || err != DOWNLOAD_OK) {
     DPRINTF("net: fetch failed, %s (error %d, HTTP %d)\n", s_url, err,
             download_getHttpStatus());
     s_fetch = CONSOLE_FETCH_FAILED;
     return;
   }
-  download_stats_t st;
-  download_getStats(&st);
+  ready_t *rd = malloc(sizeof *rd);
+  if (rd == NULL) { /* no room to wait: renamed at once, as before */
+    char tmp[DOWNLOAD_BUFFLINE_SIZE];
+    download_getTmpPath(tmp);
+    s_fetch = rename_into_place(tmp, s_dest) ? CONSOLE_FETCH_DONE : CONSOLE_FETCH_FAILED;
+    return;
+  }
+  download_getTmpPath(rd->tmp);
+  snprintf(rd->dest, sizeof rd->dest, "%s", s_dest);
+  download_getStats(&rd->st);
+  rd->started = s_started_us;
+  rd->sent = s_sent_us;
+  rd->seen = seen;
+  rd->closed = closed;
+  rd->gap = s_gap_us;
+  s_ready = rd;
+  s_fetch = CONSOLE_FETCH_READY;
+}
+
+console_fetch_t console_net_complete(void) {
+  if (s_ready == NULL) return CONSOLE_FETCH_IDLE;
+  ready_t *rd = s_ready;
+  s_ready = NULL;
+  if (s_fetch == CONSOLE_FETCH_READY) s_fetch = CONSOLE_FETCH_IDLE;
+  bool ok = rename_into_place(rd->tmp, rd->dest);
+  uint32_t renamed = time_us_32();
+  if (!ok) {
+    free(rd);
+    return CONSOLE_FETCH_FAILED;
+  }
+  const download_stats_t *st = &rd->st;
   /* A redirect's hop leaves the headers of the last one: the request sent
    * stands for the first hop's. */
-  uint32_t headers = st.headersAt ? st.headersAt : s_sent_us;
-  uint32_t done = st.doneAt ? st.doneAt : seen;
+  uint32_t headers = st->headersAt ? st->headersAt : rd->sent;
+  uint32_t done = st->doneAt ? st->doneAt : rd->seen;
   volatile console_net_times_t *t = &consoleNetTimes;
   t->files++;
-  t->startUs += s_sent_us - s_started_us;
-  t->headersUs += headers - s_sent_us;
+  t->startUs += rd->sent - rd->started;
+  t->headersUs += headers - rd->sent;
   t->bodyUs += done - headers;
-  t->seenUs += seen - done;
-  t->closeUs += closed - seen;
-  t->renameUs += renamed - closed;
-  t->bytes += st.bytes;
-  DPRINTF("net: fetched %s, %lu bytes\n", s_dest, (unsigned long)st.bytes);
-  console_sync_wrote(st.bytes);
-  uint32_t took = renamed - s_started_us;
+  t->seenUs += rd->seen - done;
+  t->closeUs += rd->closed - rd->seen;
+  t->renameUs += renamed - rd->closed; /* the next request's start included */
+  t->bytes += st->bytes;
+  DPRINTF("net: fetched %s, %lu bytes\n", rd->dest, (unsigned long)st->bytes);
+  console_sync_wrote(st->bytes);
+  uint32_t took = renamed - rd->started;
   DPRINTF("net: %lu us, %lu KB/s, start %lu, headers %lu, body %lu, seen %lu, "
           "close %lu, rename %lu, gap %lu; %lu writes, %lu us, longest %lu us; "
           "%lu card checks\n",
           (unsigned long)took,
-          took >= 1000u ? (unsigned long)(st.bytes / (took / 1000u)) : 0ul,
-          (unsigned long)(s_sent_us - s_started_us),
-          (unsigned long)(headers - s_sent_us), (unsigned long)(done - headers),
-          (unsigned long)(seen - done), (unsigned long)(closed - seen),
-          (unsigned long)(renamed - closed), (unsigned long)s_gap_us,
-          (unsigned long)st.writes, (unsigned long)st.writeUs,
-          (unsigned long)st.longestWriteUs,
+          took >= 1000u ? (unsigned long)(st->bytes / (took / 1000u)) : 0ul,
+          (unsigned long)(rd->sent - rd->started),
+          (unsigned long)(headers - rd->sent), (unsigned long)(done - headers),
+          (unsigned long)(rd->seen - done), (unsigned long)(rd->closed - rd->seen),
+          (unsigned long)(renamed - rd->closed), (unsigned long)rd->gap,
+          (unsigned long)st->writes, (unsigned long)st->writeUs,
+          (unsigned long)st->longestWriteUs,
           (unsigned long)(t->checks - s_checks_at));
   s_checks_at = t->checks;
-  s_fetch = CONSOLE_FETCH_DONE;
+  free(rd);
+  return CONSOLE_FETCH_DONE;
 }
 
 /* The green LED, on the Wi-Fi chip, blinks while a file downloads and is
@@ -347,6 +398,7 @@ void console_net_cancel(void) {
 }
 
 void console_net_stop(void) {
+  console_net_complete(); /* a ready file is whole: under its name before leaving */
   if (s_fetch != CONSOLE_FETCH_BUSY) return;
   download_cancel();
   download_finish(); /* its file closed now: nothing polls after this */

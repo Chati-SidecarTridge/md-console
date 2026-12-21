@@ -24,6 +24,8 @@ typedef enum {
   CONSOLE_FETCH_BUSY,   /* on its way */
   CONSOLE_FETCH_DONE,   /* on the card under its destination */
   CONSOLE_FETCH_FAILED, /* not on the card; the destination is untouched */
+  CONSOLE_FETCH_READY,  /* whole and checked in its temporary file: the next
+                           fetch may start, then console_net_complete() */
 } console_fetch_t;
 
 /* Reads the global settings' Wi-Fi and the app's host, brings the Wi-Fi chip
@@ -67,8 +69,14 @@ void console_net_cancel(void);
  * before the RP restarts. */
 void console_net_stop(void);
 
-/* The fetch's state; DONE and FAILED are reported once, then IDLE. */
+/* The fetch's state; DONE and FAILED are reported once, then IDLE. READY
+ * stays until console_net_complete(), and a new fetch may start meanwhile:
+ * its request goes out while the finished file waits for its rename. */
 console_fetch_t console_net_fetch_result(void);
+
+/* The READY file under its destination (its folders made if missing): DONE,
+ * or FAILED with the destination untouched. IDLE when none is ready. */
+console_fetch_t console_net_complete(void);
 
 /* Where a file's time goes, summed over the files fetched whole, in µs, read
  * over SWD (tools/dev/swd.py downloads, which knows this order) in release

@@ -75,11 +75,19 @@ static uint32_t fileBytes = 0, fileCrc = 0;
 static volatile bool cancelRequested = false;
 static download_stats_t stats;
 
-// Generates a temporary file path for downloads.
+// The temporary file a download writes to: tmp.download and tmp1.download
+// in turn, one download after the other, so a finished file can wait for its
+// rename (download_getTmpPath()) while the next one already writes.
+static int tmpSlot = 1;
 static void getTmpFilenamePath(char filename[DOWNLOAD_BUFFLINE_SIZE]) {
   snprintf(
-      filename, DOWNLOAD_BUFFLINE_SIZE, "%s/tmp.download",
-      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER)->value);
+      filename, DOWNLOAD_BUFFLINE_SIZE, "%s/tmp%s.download",
+      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER)->value,
+      tmpSlot ? "1" : "");
+}
+
+void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]) {
+  getTmpFilenamePath(out);
 }
 
 // Close and delete the temporary file, so a failed or redirected transfer
@@ -476,6 +484,7 @@ static download_err_t issue(const char *url) {
 }
 
 download_err_t download_start() {
+  tmpSlot ^= 1;  // the other name: the last file may still wait for its rename
   cancelRequested = false;
   failPending = false;
   // Download the file at the URL set with download_setFilepath() to the app

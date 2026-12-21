@@ -154,6 +154,12 @@ static void mark_present(const char *path) {
   s_present_next = (s_present_next + 1) % PRESENT_MAX;
 }
 
+static void forget_present(const char *path) {
+  for (int i = 0; i < PRESENT_MAX; i++) {
+    if (strcmp(s_present[i], path) == 0) s_present[i][0] = '\0';
+  }
+}
+
 static bool on_card(const console_want_t *w) {
   for (int i = 0; i < PRESENT_MAX; i++) {
     if (strcmp(s_present[i], w->path) == 0) return true;
@@ -612,12 +618,43 @@ static void next_download(uint32_t now) {
   }
 }
 
+/* A wanted file whole and checked in its temporary file: the next download's
+ * request goes out first, then the file is renamed into place while the
+ * server answers, then its arrival is reported as before. A list is renamed
+ * first: its arrival reads it at once. */
+static bool finish_ready(uint32_t now, console_arrival_t *out) {
+  if (s_get != GET_WANT) return finished(now, console_net_complete(), out);
+  get_t got = s_get;
+  console_want_t was = s_want;
+  bool dropped = s_dropped;
+  mark_present(was.path); /* not chosen again while it is renamed */
+  s_get = GET_NONE;
+  next_download(now);
+  get_t next_get = s_get;
+  console_want_t next_want = s_want;
+  bool next_dropped = s_dropped;
+  s_get = got;
+  s_want = was;
+  s_dropped = dropped;
+  console_fetch_t r = console_net_complete();
+  if (r != CONSOLE_FETCH_DONE) forget_present(was.path);
+  bool arrived = finished(now, r, out);
+  s_get = next_get;
+  s_want = next_want;
+  s_dropped = next_dropped;
+  return arrived;
+}
+
 bool console_sync_poll(uint32_t now, console_arrival_t *out) {
   bool arrived = false;
   if (s_no_card) return false;
   if (s_get != GET_NONE) {
     console_fetch_t r = console_net_fetch_result();
-    if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) arrived = finished(now, r, out);
+    if (r == CONSOLE_FETCH_READY) {
+      arrived = finish_ready(now, out);
+    } else if (r != CONSOLE_FETCH_BUSY && r != CONSOLE_FETCH_IDLE) {
+      arrived = finished(now, r, out);
+    }
   }
   if (s_get == GET_NONE) next_download(now);
   if (console_sync_low_space()) removal_step();

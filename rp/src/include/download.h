@@ -147,6 +147,14 @@ download_err_t download_finish(void);
 download_err_t download_confirm(void);
 
 /**
+ * @brief The temporary file of the download started last (tmp.download and
+ * tmp1.download take turns, a download each): after download_finish(), the
+ * caller may rename it itself later, while the next download writes the
+ * other one.
+ */
+void download_getTmpPath(char out[DOWNLOAD_BUFFLINE_SIZE]);
+
+/**
  * @brief Retrieves the current status of the download process.
  *
  * @return The current download_status_t representing the state.
