@@ -209,6 +209,7 @@ static bool launch_disks(const console_launch_t *launch) {
   }
   SettingsContext *ctx = aconfig_getContext();
   int first = launch->game_disk >= 1 && launch->game_disk <= set.disks ? launch->game_disk - 1 : 0;
+  console_floppy_set_disks(first + 1, set.disks); /* SELECT blinks the set's numbers */
   for (int k = 0; k < set.disks; k++) {
     int i = (first + k) % set.disks; /* slot k holds the set's disk i */
     char ext[8], path[CONSOLE_PATH_MAX], rw[CONSOLE_PATH_MAX];

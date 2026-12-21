@@ -20,6 +20,13 @@ static volatile bool s_to_menu; /* the ST rebooted and asked for the menu */
 
 bool console_floppy_active(void) { return s_active; }
 
+static int s_first_disk = 1, s_disks = 1;
+
+void console_floppy_set_disks(int first, int disks) {
+  s_first_disk = first >= 1 ? first : 1;
+  s_disks = disks >= 1 ? disks : 1;
+}
+
 void console_floppy_select(void) {
   if (!s_active) return;
   if (!floppy_canCycleDriveA()) {
@@ -28,7 +35,14 @@ void console_floppy_select(void) {
   }
   uint8_t slot = 0;
   FRESULT res = floppy_cycleDriveA(&slot);
-  DPRINTF("launch: SELECT, drive A to disk %u (FRESULT %d)\n", (unsigned)slot, (int)res);
+  if (res != FR_OK) {
+    DPRINTF("launch: SELECT, the disk did not change (FRESULT %d)\n", (int)res);
+    return;
+  }
+  /* The set's number of the disk now in drive A, blinked on the LED. */
+  int disk = (s_first_disk - 1 + (slot >= 1 ? slot - 1 : 0)) % s_disks + 1;
+  DPRINTF("launch: SELECT, drive A slot %u: the set's disk %d\n", (unsigned)slot, disk);
+  blink_startCountSequence((uint8_t)disk);
 }
 
 /* Every ROM3 word, before the floppy's parser: its first command header

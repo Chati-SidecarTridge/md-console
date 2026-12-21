@@ -21,6 +21,11 @@ void console_floppy_run(void);
  * the RP restarts into the menu (console_launch.h). True while a launch
  * runs. */
 void console_floppy_select(void);
+
+/* The set's order in drive A's slots: slot 1 holds the set's disk `first`
+ * (1-based) and the rest follow, wrapping, so a SELECT can blink the set's
+ * number of the disk it puts in (blink.h). From the launch, before the run. */
+void console_floppy_set_disks(int first, int disks);
 bool console_floppy_active(void);
 
 #endif /* CONSOLE_FLOPPY_H */
