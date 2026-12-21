@@ -304,7 +304,7 @@ md-console's firmware in EmuMD's Hatari (`emu/README.md`), headless, one folder 
 `tools/dev/logs/runs/<date>-<machine>[-name]/`: the command, everything Hatari and the firmware
 printed (`hatari.out`), the screenshots, the emulated card, and `result.txt` (PASS or FAIL, the
 steps reached). The steps of an expectations file (`tools/dev/scripts/*.exp`) are listed at the
-top of the script: `expect` a firmware log line, `key`, `hold`, `fire`, `mouse`, `click`, `shot`,
+top of the script: `expect` a firmware log line, `key`, `hold`, `combo` (keys pressed together), `fire`, `mouse`, `click`, `shot`,
 `record` the sound, `video` (with `--record`: `run.avi` from here, picture and sound), `reset`,
 `debug` for Hatari's debugger. `key` presses and releases in one
 event: in fast-forward a host-timed hold is seconds of the ST's time, and ESC to GEM needs the
