@@ -46,8 +46,16 @@ static const step_t k_denied[] = {S(160, 15, 0), S(0, 0, 0), S(0, 0, 0),
 static const step_t k_ready[] = {S(1319, 15, 0), S(1319, 12, 0), S(1976, 15, 0),
                                  S(1976, 13, 0), S(1976, 10, 0), S(1976, 7, 0),
                                  S(1976, 4, 0)};
-/* A thud, low and noisy, scaled by the landing's loudness. */
-static const step_t k_bounce[] = {S(70, 15, 24), S(55, 12, 28), S(45, 7, 31), S(40, 3, 31)};
+/* A basketball's bounce, scaled by the landing's loudness: a bright slap
+ * (a little noise on the hit), then a hollow tone that falls and dies out
+ * in about 120 ms. */
+static const step_t k_bounce[] = {S(210, 15, 4), S(190, 14, 0), S(170, 11, 0),
+                                  S(155, 8, 0),  S(145, 5, 0),  S(140, 2, 0)};
+/* The intro's last word: C, E, then G held and fading, rising. */
+static const step_t k_jingle[] = {S(1047, 15, 0), S(1047, 13, 0), S(1047, 9, 0),
+                                  S(1319, 15, 0), S(1319, 13, 0), S(1319, 9, 0),
+                                  S(1568, 15, 0), S(1568, 14, 0), S(1568, 12, 0),
+                                  S(1568, 9, 0),  S(1568, 6, 0),  S(1568, 3, 0)};
 #undef S
 
 static const struct {
@@ -60,6 +68,7 @@ static const struct {
     [CONSOLE_SND_OPEN] = T(k_open),   [CONSOLE_SND_BACK] = T(k_back),
     [CONSOLE_SND_PLAY] = T(k_play),   [CONSOLE_SND_DENIED] = T(k_denied),
     [CONSOLE_SND_READY] = T(k_ready), [CONSOLE_SND_BOUNCE] = T(k_bounce),
+    [CONSOLE_SND_JINGLE] = T(k_jingle),
 #undef T
 };
 

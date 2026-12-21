@@ -442,9 +442,16 @@ void console_menu_init(bool card) {
 
 /* ---- The power-on intro: the logo bounces in (console_intro.c) ---- */
 
+/* The logo's artwork within its bitmap, columns 4 to 251: its walls are
+ * where the artwork, not the bitmap, meets the screen's edges. */
+#define INTRO_ART_LEFT 4
+#define INTRO_ART_RIGHT 251
+
 static enum { INTRO_OFF, INTRO_ARMED, INTRO_PLAYING } s_intro;
 static uint32_t s_intro_at;   /* when it started */
-static int s_intro_landed;    /* the hops whose thud was heard */
+static int s_intro_landed;    /* the hops whose bounce was heard */
+static bool s_intro_jingled;  /* the jingle after the last one */
+#define INTRO_JINGLE_AFTER_MS 150 /* the last bounce heard first */
 static bool s_intro_music;    /* the music's state to give back */
 
 void console_menu_intro(void) { s_intro = INTRO_ARMED; }
@@ -453,6 +460,7 @@ static void intro_start(void) {
   s_intro = INTRO_PLAYING;
   s_intro_at = now_ms();
   s_intro_landed = 0;
+  s_intro_jingled = false;
   s_intro_music = console_sound_music_on();
   console_sound_music_now(false); /* the thuds alone; the music with the menu */
   DPRINTF("menu: intro\n");
@@ -481,11 +489,17 @@ static bool intro_skipped(void) {
  * (publish()): sent once the next frame is published, so the last
  * frame's palette is the logo's when the menu takes over. */
 static void intro_frame(uint32_t now) {
-  console_intro_pos_t p =
-      console_intro_at(now - s_intro_at, CONSOLE_LOGO_W, CONSOLE_LOGO_H, W, FB_CHUNKED_H);
+  console_intro_pos_t p = console_intro_at(now - s_intro_at, CONSOLE_LOGO_W, CONSOLE_LOGO_H,
+                                           -INTRO_ART_LEFT, W - 1 - INTRO_ART_RIGHT,
+                                           FB_CHUNKED_H);
   if (p.landed > s_intro_landed) {
     console_sound_effect(CONSOLE_SND_BOUNCE, console_intro_thud(p.landed - 1));
     s_intro_landed = p.landed;
+  }
+  if (!s_intro_jingled &&
+      now - s_intro_at >= console_intro_rest_ms() + INTRO_JINGLE_AFTER_MS) {
+    console_sound_effect(CONSOLE_SND_JINGLE, 0);
+    s_intro_jingled = true;
   }
   fb_chunked_clear(0);
   fb_blit_key(&console_logo, p.x, p.y, 0); /* on black; fb_blit would add 196 B of RAM code */

@@ -27,6 +27,7 @@ typedef enum {
   CONSOLE_SND_DENIED, /* fire cannot act yet */
   CONSOLE_SND_READY,  /* the disks have arrived */
   CONSOLE_SND_BOUNCE, /* the intro's logo lands: arg its loudness, 1..15 */
+  CONSOLE_SND_JINGLE, /* the intro's logo has landed for good: three notes */
   CONSOLE_SND_COUNT
 } console_sound_t;
 
