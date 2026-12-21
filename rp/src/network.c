@@ -43,22 +43,14 @@ static void network_resetRuntimeState(void) {
 #endif
 }
 
-// The power mode network_wifiInit() configured from PARAM_WIFI_POWER. Every
-// connect resets the STA interface (network_resetStaInterface), and enabling
-// it again makes the driver apply CYW43_DEFAULT_PM, a power-save mode,
-// whatever was configured: measured on a Pico W, 0 (no power save) became
-// 0x00a11142. So the mode is applied again after every reset, and read back.
-static uint32_t wifiPmConfigured = NETWORK_POWER_MGMT_DISABLED;
-
+// The radio never saves power: md-console downloads while it draws, and a
+// power-save mode makes every round trip wait for the radio to wake. Booster's
+// power setting (PARAM_WIFI_POWER) is ignored. Every connect resets the STA
+// interface (network_resetStaInterface), and enabling it again makes the
+// driver apply CYW43_DEFAULT_PM, a power-save mode, so the mode is applied
+// again after every reset.
 static void network_applyPowerMode(void) {
-  cyw43_wifi_pm(&cyw43_state, wifiPmConfigured);
-  uint32_t pm = 0;
-  if (cyw43_wifi_get_pm(&cyw43_state, &pm) == 0) {
-    DPRINTF("WiFi power mode: asked for %08lx, the radio reports %08lx\n",
-            (unsigned long)wifiPmConfigured, (unsigned long)pm);
-  } else {
-    DPRINTF("WiFi power mode: could not read it back\n");
-  }
+  cyw43_wifi_pm(&cyw43_state, CYW43_NONE_PM);
 }
 
 static void network_resetStaInterface(struct netif *nif) {
@@ -392,34 +384,6 @@ int network_wifiInit(wifi_mode_t mode) {
     wifiCurrentMode = WIFI_MODE_AP;
   }
 
-  // Setting the power management
-  uint32_t pmValue = NETWORK_POWER_MGMT_DISABLED;  // 0: Disable PM
-  SettingsConfigEntry *pmEntry =
-      settings_find_entry(gconfig_getContext(), PARAM_WIFI_POWER);
-  if (pmEntry != NULL) {
-    pmValue = strtoul(pmEntry->value, NULL, HEX_BASE);
-  }
-  if (pmValue < NETWORK_POWER_MGMT_MAX_OPTIONS) {
-    switch (pmValue) {
-      case 0:
-        pmValue = NETWORK_POWER_MGMT_DISABLED;  // DISABLED_PM
-        break;
-      case 1:
-        pmValue = CYW43_PERFORMANCE_PM;  // PERFORMANCE_PM
-        break;
-      case 2:
-        pmValue = CYW43_AGGRESSIVE_PM;  // AGGRESSIVE_PM
-        break;
-      case 3:
-        pmValue = CYW43_DEFAULT_PM;  // DEFAULT_PM
-        break;
-      default:
-        pmValue = CYW43_NO_POWERSAVE_MODE;  // NO_POWERSAVE_MODE
-        break;
-    }
-  }
-  DPRINTF("Setting power management to: %08x\n", pmValue);
-  wifiPmConfigured = pmValue;
   network_applyPowerMode();
   return 0;
 }
