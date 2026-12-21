@@ -74,6 +74,8 @@ static bool s_listed;                      /* from TUNES.IDX */
 static uint8_t s_order[99];                /* places in s_numbers, shuffled */
 static unsigned s_order_at, s_order_len;
 static int s_wanted = -1;                  /* the next tune not on the card */
+static bool s_wanted_listed;              /* its entry found in the list */
+static console_want_t s_wanted_file;      /* that entry, for the cache */
 static bool s_tune_playing;                /* a tune is open for reading */
 static bool s_builtin;                     /* it is the firmware's own */
 static uint32_t s_builtin_at;              /* its next frame */
@@ -222,13 +224,33 @@ static void set_credit(const char *name, const char *author) {
  * one the card is looked at again, so tunes that arrive take over. */
 /* The next tune in the order whose file is not on the card: the one to
  * fetch while this one plays. */
+/* The wanted tune's entry in the list, looked up once: the cache asks for
+ * it every frame, and each entry read opens the list (about 10 ms a time on
+ * the card). */
+static void find_wanted_entry(void) {
+  s_wanted_listed = false;
+  console_tune_entry_t e;
+  int count = console_tunes_count();
+  for (int k = 0; k < count; k++) {
+    if (console_tunes_entry((unsigned)k, &e) && e.number == s_numbers[s_wanted]) {
+      snprintf(s_wanted_file.path, sizeof s_wanted_file.path, "MUSIC/%02u.YMR", e.number);
+      s_wanted_file.size = e.size;
+      s_wanted_file.crc = e.crc;
+      s_wanted_listed = true;
+      return;
+    }
+  }
+}
+
 static void choose_wanted(void) {
   s_wanted = -1;
+  s_wanted_listed = false;
   if (!s_listed) return;
   for (unsigned i = 0; i < s_tunes; i++) {
     unsigned place = s_order_len ? s_order[(s_order_at + i) % s_order_len] : i;
     if (!tune_file_here(s_numbers[place])) {
       s_wanted = (int)place;
+      find_wanted_entry();
       return;
     }
   }
@@ -270,18 +292,10 @@ static void next_tune(void) {
 }
 
 bool console_sound_wanted(console_want_t *w) {
-  if (s_wanted < 0) return false;
-  console_tune_entry_t e;
-  int count = console_tunes_count();
-  for (int k = 0; k < count; k++) {
-    if (console_tunes_entry((unsigned)k, &e) && e.number == s_numbers[s_wanted]) {
-      snprintf(w->path, sizeof w->path, "MUSIC/%02u.YMR", e.number);
-      w->size = e.size;
-      w->crc = e.crc;
-      return true;
-    }
-  }
-  return false;
+  if (s_wanted < 0 || !s_wanted_listed) return false;
+  *w = s_wanted_file;
+  w->absent = false;
+  return true;
 }
 
 void console_sound_arrived(const char *path) {
