@@ -260,19 +260,13 @@ static void offer_shard(int n) {
  * a later boot skips the walk (a card's worth of checks, one a frame, for
  * minutes). A new catalogue has another serial; an eviction deletes it. ---- */
 
-static bool card_serial(uint32_t *serial) {
-  console_catalog_t card;
-  if (!console_catalog_read(&card)) return false;
-  *serial = card.serial;
-  return true;
-}
 
 bool console_sync_walked(void) {
   char path[CONSOLE_PATH_MAX];
   uint32_t serial, mark = 0;
   UINT got = 0;
   FIL f;
-  if (!card_serial(&serial)) return false;
+  if (!console_catalog_serial(&serial)) return false;
   path_of("WALKED.BIN", path);
   if (f_open(&f, path, FA_READ) != FR_OK) return false;
   f_read(&f, &mark, sizeof mark, &got);
@@ -287,7 +281,7 @@ void console_sync_mark_walked(void) {
   FIL f;
   /* Only with every list on the card and the catalogue current: a lap that
    * ran while a list was missing (its fetch failed) did not see its games. */
-  if (s_state != SYNC_DONE || !card_serial(&serial)) return;
+  if (s_state != SYNC_DONE || !console_catalog_serial(&serial)) return;
   path_of("WALKED.BIN", path);
   if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
   f_write(&f, &serial, sizeof serial, &put);
@@ -441,8 +435,11 @@ static int finish_letter(void) {
   return ok ? i : -1;
 }
 
-/* The catalogue just fetched: what to fetch, or nothing. */
-static void read_catalogue(uint32_t now) {
+/* The catalogue just fetched, into s_fresh; false once it has been dealt
+ * with (another layout, or not a catalogue). Its own frame, not inlined:
+ * the file's buffer is gone before the old catalogue is read, deep into
+ * FatFs on core 0's 4 KB stack. */
+static bool __attribute__((noinline)) read_fresh(uint32_t now) {
   char path[CONSOLE_PATH_MAX];
   uint8_t data[384];
   path_of("CATALOG.NEW", path);
@@ -459,13 +456,21 @@ static void read_catalogue(uint32_t now) {
     DPRINTF("sync: the host publishes layout %u, this firmware reads %u\n", version,
             (unsigned)CONSOLE_LAYOUT_VERSION);
     s_state = SYNC_OUTDATED;
-    return;
+    return false;
   }
   if (!ok || !console_catalog_parse(data, got, &s_fresh)) {
     f_unlink(path);
     fail(now, "the catalogue (not one)");
-    return;
+    return false;
   }
+  return true;
+}
+
+/* The catalogue just fetched: what to fetch, or nothing. */
+static void read_catalogue(uint32_t now) {
+  if (!read_fresh(now)) return;
+  char path[CONSOLE_PATH_MAX];
+  path_of("CATALOG.NEW", path);
   console_catalog_t card;
   bool have = console_catalog_read(&card);
   bool current = have && card.serial == s_fresh.serial;

@@ -2002,7 +2002,10 @@ static void keep_titles(void) {
   if (!busy && have_serial) console_search_keep(serial);
 }
 
-static void fetch_lists(uint32_t now) {
+/* What the cache should fetch, handed to it before its poll. Its own frame,
+ * not inlined: the list is about 640 bytes, and the poll below goes deep into
+ * FatFs on core 0's 4 KB stack. */
+static void __attribute__((noinline)) hand_wants(uint32_t now) {
   console_want_t w[CONSOLE_WANTS_MAX];
   console_sync_focus(s_li == READY_ROW ? 0 : s_li);
   fill_ahead();
@@ -2020,6 +2023,10 @@ static void fetch_lists(uint32_t now) {
     }
     if (!for_screen && lacking) console_sync_drop(busy);
   }
+}
+
+static void fetch_lists(uint32_t now) {
+  hand_wants(now);
   console_arrival_t a;
   if (console_sync_poll(now, &a)) arrived(&a, now);
 #if defined(_DEBUG) && (_DEBUG != 0)

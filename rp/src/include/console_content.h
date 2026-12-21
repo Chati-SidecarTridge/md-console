@@ -142,6 +142,9 @@ bool console_index_record(char letter, unsigned k, console_game_t *out);
 
 /* The card's CATALOG.BIN, or a catalogue's 384 bytes as fetched. */
 bool console_catalog_read(console_catalog_t *out);
+/* The card's CATALOG.BIN's serial alone, from its header: the same checks as
+ * console_catalog_read() but the listings, in a fraction of its stack. */
+bool console_catalog_serial(uint32_t *serial);
 bool console_catalog_parse(const uint8_t *data, unsigned len,
                            console_catalog_t *out);
 /* A catalogue's layout version (0: not a catalogue): another than

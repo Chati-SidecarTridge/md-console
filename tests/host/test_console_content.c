@@ -141,6 +141,9 @@ int main(void) {
   CHECK(console_catalog_read(&cat));
   CHECK_EQ(cat.serial, 42u);
   CHECK_EQ(cat.date, 1766140800u);
+  uint32_t serial = 0;
+  CHECK(console_catalog_serial(&serial));
+  CHECK_EQ(serial, 42u);
   uint32_t size = 0;
   CHECK_EQ(cat.letter[2].games, 2); /* '0', 'A', then 'B' */
   CHECK_EQ(cat.letter[2].crc, file_crc("/console/INDEX/B.IDX", &size));

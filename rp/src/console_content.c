@@ -170,6 +170,25 @@ bool console_catalog_read(console_catalog_t *out) {
   return read_at(path, 0, d, sizeof d) && console_catalog_parse(d, sizeof d, out);
 }
 
+bool console_catalog_serial(uint32_t *serial) {
+  char path[PATH_MAX_LEN];
+  uint8_t d[16], last;
+  FIL f;
+  UINT got = 0, end = 0;
+  console_content_file_path("CATALOG.BIN", path);
+  if (f_open(&f, path, FA_READ) != FR_OK) return false;
+  bool ok = f_read(&f, d, sizeof d, &got) == FR_OK && got == sizeof d &&
+            f_lseek(&f, CATALOG_BYTES - 1) == FR_OK && f_read(&f, &last, 1, &end) == FR_OK &&
+            end == 1; /* the whole catalogue is there */
+  f_close(&f);
+  if (!ok || memcmp(d, "MDCC", 4) != 0 || le16(d + 4) != CONSOLE_LAYOUT_VERSION ||
+      le16(d + 6) != CONSOLE_LETTERS_MAX) {
+    return false;
+  }
+  *serial = le32(d + 8);
+  return true;
+}
+
 /* `first` lines into the file, up to `most`; the count at header byte `at`. */
 static int text_load(uint32_t id, unsigned at, unsigned first, unsigned most,
                      char (*lines)[CONSOLE_TEXT_LINE + 1]) {
