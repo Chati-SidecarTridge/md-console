@@ -39,6 +39,10 @@ void console_sound_toggle_music(void);
  * ago, or NULL. */
 const char *console_sound_credit(void);
 
+/* The tune playing's credit shown again for its full time: after the
+ * power-on intro, which hid it. */
+void console_sound_credit_again(void);
+
 /* The next tune not on the card yet, while one plays (the lowest of the
  * download's wants): false when none is wanted. */
 #include "console_sync.h"

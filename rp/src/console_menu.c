@@ -458,6 +458,7 @@ static void intro_start(void) {
 static void intro_end(bool skipped) {
   s_intro = INTRO_OFF;
   console_sound_music(s_intro_music);
+  console_sound_credit_again(); /* the first tune's credit, hidden by the logo */
   DPRINTF("menu: intro over%s\n", skipped ? ", skipped" : "");
 }
 

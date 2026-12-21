@@ -384,6 +384,12 @@ void console_sound_toggle_music(void) {
   settings_save(aconfig_getContext(), true);
 }
 
+void console_sound_credit_again(void) {
+  if (s_credit[0] == '\0') return; /* no tune's credit yet */
+  s_credit_ms = to_ms_since_boot(get_absolute_time());
+  s_credit_shown = true;
+}
+
 const char *console_sound_credit(void) {
   if (!s_credit_shown || !s_music_on) return NULL;
   if (to_ms_since_boot(get_absolute_time()) - s_credit_ms >= CREDIT_MS) {
