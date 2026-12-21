@@ -61,9 +61,11 @@
 #define HERO_PAN_FRAMES 2        /* a row every second frame, steady */
 #define HERO_PAN_PAUSE_FRAMES 100 /* two seconds at each end */
 #define HERO_STRIP_ROWS 16       /* rows read ahead of the scroll, one open */
-/* A picture change fades the palette out and in (1), or cuts (0). */
+/* A picture change cuts to the new picture and its palette in one frame
+ * (0), which feels faster when browsing, or fades the palette out and in
+ * (1). */
 #ifndef CONSOLE_MENU_FADE
-#define CONSOLE_MENU_FADE 1
+#define CONSOLE_MENU_FADE 0
 #endif
 #define NO_GAME 0xFFFFFFFFu
 
