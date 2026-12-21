@@ -773,6 +773,11 @@ static void draw_row(void) {
                         s_ground, s_quiet);
     } else {
       console_draw_tile_waiting(x, y, s_ground, s_quiet);
+      if (k < s_count && !(s_flags[k] & CONSOLE_HAS_TITLE)) { /* none published */
+        static const char k_none[] = "No image";
+        console_draw_small(k_none, x + (CONSOLE_TILE_W - (int)(sizeof k_none - 1) * CONSOLE_SMALL_W) / 2,
+                           y + (CONSOLE_TILE_H - 8) / 2, s_quiet);
+      }
     }
     if (focused) console_draw_frame(x, y, CONSOLE_TILE_W, CONSOLE_TILE_H, 15);
   }
@@ -845,6 +850,10 @@ static void draw_hero(void) {
                         s_ground);
     fb_fill_rect(0, HERO_TEXT_Y, W, HERO_ROWS - HERO_TEXT_Y, s_ground);
     console_draw_dither(0, HERO_TEXT_Y - 4, W, 4, s_ground);
+  } else if (!(s_shown.flags & CONSOLE_HAS_TITLE)) {
+    /* No title screen published: said faintly, out of the title's way. */
+    static const char k_none[] = "No image available";
+    console_draw_small(k_none, (W - (int)(sizeof k_none - 1) * CONSOLE_SMALL_W) / 2, 40, s_quiet);
   }
   console_draw_text(s_shown.title, 8, title_y, scale, 15, s_ground);
   char facts[48], line[64];
