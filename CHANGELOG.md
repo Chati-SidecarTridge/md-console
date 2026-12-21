@@ -3,7 +3,7 @@
 ## v1.0.0 (2026-12-21)
 
 The first release of Games Console: the Atari ST as a games console, from the
-collection published at ataristdb.sidecartridge.com.
+collection SidecarTridge publishes.
 
 ### The menu
 

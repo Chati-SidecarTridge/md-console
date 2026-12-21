@@ -96,7 +96,7 @@ Set in Booster, in the app's settings:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `FOLDER` | `/console` | The app's folder on the microSD card. |
-| `HOST` | `http://ataristdb.sidecartridge.com/v2` | Where the catalogue comes from: plain HTTP only. Empty: no downloads. |
+| `HOST` | SidecarTridge's catalogue | Where the catalogue comes from: plain HTTP only. Empty: no downloads. |
 | `PREFETCH` | `3` | How many games ahead of the one in view to download (0 to 6). |
 | `CACHEFREE` | `64` | Megabytes to keep free on the card; the oldest files go to make room. |
 | `MUSIC` | `true` | The music at power-on ([F1] changes it). |
