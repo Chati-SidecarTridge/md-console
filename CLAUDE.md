@@ -295,7 +295,8 @@ These rules apply to every new version:
   then is the tag pushed (`make tag`), which triggers the release workflow.
 - Before tagging: the release build (not a debug build) passes on real hardware, `CHANGELOG.md`
   describes the release for its users, and the planning-reference check above comes back empty.
-- Commit, push, open and merge pull requests only when Diego asks.
+- Commit on epic branches, push them and open their pull requests into the release branch once
+  the checks pass. Merging, anything on `main`, tags and publishing wait for Diego's go.
 
 ## Working style
 
