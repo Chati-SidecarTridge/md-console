@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pico/time.h" /* as the SDK's does */
+
 #define __not_in_flash_func(func_name) func_name
 #define __time_critical_func(func_name) func_name
 

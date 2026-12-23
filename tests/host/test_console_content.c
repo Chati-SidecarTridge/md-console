@@ -56,6 +56,10 @@ FRESULT f_close(FIL *fp) {
   fp->data = NULL;
   return FR_OK;
 }
+FRESULT f_unlink(const char *path) {
+  (void)path;
+  return FR_NO_FILE;
+}
 FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
   *bw = (UINT)fwrite(buff, 1, btw, fp->host);
   return *bw == btw ? FR_OK : FR_DISK_ERR;

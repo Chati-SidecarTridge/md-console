@@ -74,6 +74,12 @@ void console_net_stop(void);
  * its request goes out while the finished file waits for its rename. */
 console_fetch_t console_net_fetch_result(void);
 
+/* The probe's request for a quiet card (tools/dev/swd.py): before it stops
+ * or restarts the RP (a flash, a halt), it writes 1 to consoleQuiet; the
+ * main loop stops the downloads, their files closed, leaves the card alone
+ * and answers with consoleQuietAck = 1. Writing 0 to both resumes. */
+extern volatile uint32_t consoleQuiet, consoleQuietAck;
+
 /* The READY file under its destination (its folders made if missing): DONE,
  * or FAILED with the destination untouched. IDLE when none is ready. */
 console_fetch_t console_net_complete(void);

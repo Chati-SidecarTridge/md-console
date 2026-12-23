@@ -280,3 +280,8 @@ int console_search_poll(uint32_t budget_us, bool *done) {
   *done = s_scan.done;
   return s_scan.n;
 }
+
+void console_search_close(void) {
+  console_search_stop();
+  build_abort();
+}

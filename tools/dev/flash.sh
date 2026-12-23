@@ -133,8 +133,9 @@ if [ "$RESET_ST" = 1 ]; then
     || echo "WARNING: could not ask the ST for a reset" >&2
 fi
 if [ "$USE_PROBE" = 1 ]; then
-  python3 "$HERE/swd.py" program "$OUT/rp.elf"
-elif picotool load -f -x "$OUT/rp.uf2" > "$OUT/picotool.log" 2>&1; then
+  python3 "$HERE/swd.py" program "$OUT/rp.elf"  # asks for a quiet card first
+elif ! python3 "$HERE/swd.py" quiet 2>&1 | grep -q "did not leave the card alone" &&
+     picotool load -f -x "$OUT/rp.uf2" > "$OUT/picotool.log" 2>&1; then
   echo "Flashed with picotool"
 else
   echo "picotool could not flash ($(grep -m1 -i 'no accessible\|error' "$OUT/picotool.log" || echo 'see picotool.log')); using the Debug Probe"

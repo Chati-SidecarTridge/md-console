@@ -43,7 +43,8 @@ typedef struct {
 void console_sync_init(bool card);
 
 /* True while the card has less than the margin free and nothing is left to
- * remove: downloads then fail, and the screen says the card is full. */
+ * remove: what the menu wants is not fetched, and the screen says the card
+ * is full. */
 bool console_sync_card_full(void);
 
 /* True when the file at `path` failed lately and waits for its retry. */
@@ -90,7 +91,8 @@ const char *console_sync_status(void);
 /* True while the catalogue is being brought up to date. */
 bool console_sync_busy(void);
 
-/* True while the card has less than the margin free: look-ahead waits. */
+/* True while the card has less than the margin and a little more free:
+ * look-ahead waits, so the cache never removes what it just fetched. */
 bool console_sync_low_space(void);
 
 /* True while the card has more than twice the margin free: the background

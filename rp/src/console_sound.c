@@ -299,7 +299,7 @@ bool console_sound_wanted(console_want_t *w) {
 }
 
 void console_sound_tunes_changed(void) {
-  if (s_wanted >= 0) find_wanted_entry();
+  choose_wanted(); /* one just dropped is wanted again */
 }
 
 void console_sound_arrived(const char *path) {

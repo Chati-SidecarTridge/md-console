@@ -8,6 +8,7 @@
 #include "blink.h"
 #include "chandler.h"
 #include "console_launch.h"
+#include "console_net.h"
 #include "fb_chunked.h"
 #include "floppy.h"
 #include "reset.h"
@@ -82,6 +83,13 @@ void console_floppy_run(void) {
   DPRINTF("launch: the floppy is ready\n");
   while (true) {
     select_poll();
+    if (consoleQuiet) { /* the probe is about to stop or restart the RP */
+      if (!consoleQuietAck) {
+        floppy_flush(); /* the game's disk writes on the card first */
+        consoleQuietAck = 1;
+      }
+      continue;
+    }
     chandler_loop();
     floppy_tick();
     blink_poll();

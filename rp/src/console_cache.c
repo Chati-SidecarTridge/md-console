@@ -22,13 +22,22 @@ uint32_t console_cache_letters(const console_catalog_t *old,
   return mask;
 }
 
-unsigned console_cache_changed(const uint32_t old_crc[CONSOLE_CRCS],
-                               const uint32_t new_crc[CONSOLE_CRCS]) {
+unsigned console_cache_drops(const console_brief_t *old, const console_brief_t *now) {
   unsigned files = 0;
   for (int i = 0; i < CONSOLE_CRCS; i++) {
-    if (old_crc[i] != 0 && old_crc[i] != new_crc[i]) files |= 1u << i;
+    if (old ? old->crc[i] != now->crc[i] : now->crc[i] != 0) files |= 1u << i;
   }
-  return files;
+  if (old && old->menu != now->menu) files |= 1u << CONSOLE_CRC_MNU;
+  if (old ? old->set != now->set || old->set_crc != now->set_crc : now->set_crc != 0) {
+    files |= 1u << CONSOLE_DROP_SET;
+  }
+  return files & ~(1u << CONSOLE_CRC_TIL);
+}
+
+bool console_cache_tile_stale(const console_brief_t *olds, int n_olds, int place,
+                              const console_brief_t *now) {
+  return place >= n_olds || olds[place].id != now->id ||
+         olds[place].crc[CONSOLE_CRC_TIL] != now->crc[CONSOLE_CRC_TIL];
 }
 
 void console_recency_init(console_recency_t *r) { memset(r, 0, sizeof *r); }
@@ -97,6 +106,22 @@ uint16_t console_recency_stamp(const console_recency_t *r, uint32_t id) {
 bool console_recency_pinned(const console_recency_t *r, uint32_t id) {
   int i = find(r, id);
   return i >= 0 && r->pinned[i];
+}
+
+uint16_t console_recency_newest(const console_recency_t *r, int n) {
+  uint16_t top[16]; /* newest first */
+  int kept = 0;
+  if (n > 16) n = 16;
+  for (int i = 0; i < r->count; i++) {
+    int at = kept;
+    while (at > 0 && top[at - 1] < r->stamp[i]) at--;
+    if (at >= n) continue;
+    if (kept < n) kept++;
+    memmove(top + at + 1, top + at, (size_t)(kept - at - 1) * sizeof *top);
+    top[at] = r->stamp[i];
+  }
+  /* Never 0: a file not in the table is not in use. */
+  return kept && top[kept - 1] ? top[kept - 1] : 1;
 }
 
 static void put16(uint8_t *p, uint16_t v) {

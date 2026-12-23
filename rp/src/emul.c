@@ -53,6 +53,17 @@
  * worth copying. Apps that need a fixed cadence can add their own
  * sleep_ms / sleep_until call here. */
 
+/* SELECT in the menu restarts the RP: no file is left open on the card. */
+static void select_restart(void) {
+  console_menu_close_files();
+  reset_device();
+}
+
+static void select_factory_reset(void) {
+  console_menu_close_files();
+  reset_deviceAndEraseFlash();
+}
+
 void emul_start() {
   console_launch_t launch;
   if (console_launch_take(&launch)) {
@@ -156,8 +167,8 @@ void emul_start() {
   // press restarts the RP, a press held 10 s is a factory reset (the global
   // settings are erased and Booster then clears every app's settings).
   // select_poll() in the main loop runs them; it never blocks.
-  select_setResetCallback(reset_device);
-  select_setLongResetCallback(reset_deviceAndEraseFlash);
+  select_setResetCallback(select_restart);
+  select_setLongResetCallback(select_factory_reset);
 
   // md-console's menu: the input mode (the keyboard and both joystick
   // ports) and its first state. ESC still leaves to GEM (ikbd.c).
@@ -187,6 +198,15 @@ void emul_start() {
   //      screen page once per VBL.
   DPRINTF("Entering main loop\n");
   while (true) {
+    if (consoleQuiet) { /* the probe is about to stop or restart the RP */
+      if (!consoleQuietAck) {
+        console_net_stop(); /* a download stopped, its file closed */
+        consoleQuietAck = 1;
+        DPRINTF("quiet: the card is left alone for the probe\n");
+      }
+      fb_pump_rom3();
+      continue;
+    }
     uint32_t t0 = time_us_32();
     fb_pump_rom3();  /* drains ROM3 ring -> IKBD demux + VBL frame-sync */
     devhooks_poll(); /* debug builds: keys from the host */

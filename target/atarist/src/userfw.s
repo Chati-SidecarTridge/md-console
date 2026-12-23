@@ -133,6 +133,8 @@ UFW_SW_WRAPS          equ $00077F94          ; word
 ; drain starts in YM_RING_ADDR, and who owns the chip now (YM_MODE_*).
 UFW_YM_POS            equ $00077F96          ; word
 UFW_YM_OWNED          equ $00077F98          ; word
+; The display's rate as TOS left it (SYNC_MODE), given back on the way out.
+UFW_SYNC_SAVE         equ $00077F9A          ; word (the byte in the low half)
 UFW_VBL_VEC_SAVE      equ $00077FE0          ; longword: TOS VBL vector ($70)
 UFW_PHYSBASE_SAVE     equ $00077FE8          ; longword: XBIOS Physbase result
 UFW_SCREEN_PAGE       equ $00077FEC          ; longword: current draw page address
@@ -277,6 +279,7 @@ UFW_PRE_RESET_WAIT    equ $FFFFF
 
 ; Screen pages live just below TOS RAM top (TT-style 256 KB ST RAM
 ; assumption -- screens land at $70000/$78000, matching md-sprites-demo).
+SYNC_MODE             equ $FFFF820A          ; shifter: bit 1 set = 50 Hz
 UFW_SCREEN_A          equ $00070000
 UFW_SCREEN_B          equ $00078000
 UFW_SCREEN_XOR        equ (UFW_SCREEN_A ^ UFW_SCREEN_B)
@@ -568,6 +571,16 @@ userfw:
     trap    #14
     addq.l  #2, sp
     move.l  d0, UFW_PHYSBASE_SAVE    ; saved screen base lives in RAM now
+
+    ; The display at 50 Hz on every machine: everything is paced by the
+    ; VBL, and at 60 Hz (a US TOS) a frame's copy does not fit in one VBL
+    ; and the music, a frame of registers a VBL, plays 20% fast. Bit 1 of
+    ; SYNC_MODE is 50 Hz; the rest of the byte is kept.
+    moveq   #0, d0
+    move.b  SYNC_MODE.w, d0
+    move.w  d0, UFW_SYNC_SAVE
+    bset    #1, d0
+    move.b  d0, SYNC_MODE.w
 
     ; A blitter? XBIOS Blitmode(-1): bit 1 set when there is one (an STE,
     ; a Mega STE, a Mega ST fitted with one). Told to the RP once.
@@ -1161,6 +1174,7 @@ userfw:
 
     ; Restore TOS's VBL vector ($70 save from UFW_VBL_VEC_SAVE).
     move.l  UFW_VBL_VEC_SAVE, VBL_VECTOR.w
+    move.b  UFW_SYNC_SAVE+1, SYNC_MODE.w ; the display's rate as TOS set it
 
     ; Give TOS its mouse and joysticks back (see IKBD_CMD_RESET_HDR).
     IKBD_SEND IKBD_CMD_JOY_EVENTS
