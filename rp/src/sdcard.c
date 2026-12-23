@@ -1,5 +1,37 @@
 #include "sdcard.h"
 
+#include "diskio.h"
+#include "pico/time.h"
+
+/* The card's traffic, summed since boot in every build: FatFs's sector
+ * reads and writes, wrapped at link time (-Wl,--wrap in CMakeLists.txt) so
+ * fatfs-sdk stays untouched. Read over SWD (tools/dev/swd.py card). */
+volatile struct {
+  uint32_t reads, readSectors, readUs;
+  uint32_t writes, writeSectors, writeUs;
+} sdcardTraffic;
+
+DRESULT __real_disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count);
+DRESULT __real_disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count);
+
+DRESULT __wrap_disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
+  uint32_t t0 = time_us_32();
+  DRESULT r = __real_disk_read(pdrv, buff, sector, count);
+  sdcardTraffic.readUs += time_us_32() - t0;
+  sdcardTraffic.reads++;
+  sdcardTraffic.readSectors += count;
+  return r;
+}
+
+DRESULT __wrap_disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
+  uint32_t t0 = time_us_32();
+  DRESULT r = __real_disk_write(pdrv, buff, sector, count);
+  sdcardTraffic.writeUs += time_us_32() - t0;
+  sdcardTraffic.writes++;
+  sdcardTraffic.writeSectors += count;
+  return r;
+}
+
 static FATFS *mountedFsPtr = NULL;
 static bool sdMounted = false;
 
@@ -66,9 +98,24 @@ sdcard_status_t sdcard_ensureFolder(const char *folderName) {
     return SDCARD_INIT_OK;
   }
 
-  FRESULT fres = f_mkdir(folderName);
-  if (fres != FR_OK) {
-    DPRINTF("Error creating the folder.\n");
+  /* Every missing level, outermost first: "/games/console" with no
+   * "/games" yet makes both. */
+  char path[256];
+  snprintf(path, sizeof path, "%s", folderName);
+  FRESULT fres = FR_OK;
+  for (char *p = path + 1;; p++) {
+    if (*p != '/' && *p != '\0') continue;
+    char end = *p;
+    if (p[-1] != '/') { /* an empty level ("//", a trailing "/") makes nothing */
+      *p = '\0';
+      fres = f_mkdir(path);
+      *p = end;
+      if (fres != FR_OK && fres != FR_EXIST) break;
+    }
+    if (end == '\0') break;
+  }
+  if ((fres != FR_OK && fres != FR_EXIST) || !sdcard_dirExist(folderName)) {
+    DPRINTF("Error creating the folder %s (%d).\n", folderName, (int)fres);
     return SDCARD_CREATE_FOLDER_ERROR;
   }
   DPRINTF("Folder created.\n");

@@ -15,6 +15,34 @@
 
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
+#define ACONFIG_PARAM_MUSIC "MUSIC" /* md-console: the music on (M) */
+/* md-console: the content host, a base URL ("http://host:port/path", files
+ * under <base>/console/); empty, no downloads. The published folder
+ * (docs/content-layout.md), on the device and in EmuMD alike. */
+#define ACONFIG_PARAM_HOST "HOST"
+/* md-console: the megabytes the cache keeps free on the card */
+#define ACONFIG_PARAM_CACHE_FREE "CACHEFREE"
+/* How many letters and games ahead of the user to load (0: none). */
+#define ACONFIG_PARAM_PREFETCH "PREFETCH"
+/* The Drives Emulator's floppy settings (its aconfig.h's names), which
+ * floppy.c reads. A launch sets them in RAM, never saved: the drive A slots
+ * hold the disk set's paths in order. */
+#define ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED "FLOPPY_ENABLED"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_FOLDER "FLOPPY_FOLDER"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A "FLOPPY_DRIVE_A"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_2 "FLOPPY_DRIVE_A_2"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_3 "FLOPPY_DRIVE_A_3"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_4 "FLOPPY_DRIVE_A_4"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_5 "FLOPPY_DRIVE_A_5"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_6 "FLOPPY_DRIVE_A_6"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_7 "FLOPPY_DRIVE_A_7"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_8 "FLOPPY_DRIVE_A_8"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_9 "FLOPPY_DRIVE_A_9"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_10 "FLOPPY_DRIVE_A_10"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_B "FLOPPY_DRIVE_B"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_BOOT_ENABLED "FLOPPY_BOOT"
+#define ACONFIG_PARAM_DRIVES_FLOPPY_XBIOS_ENABLED "FLOPPY_XBIOS"
+#define ACONFIG_HOST_DEFAULT "http://ataristdb.sidecartridge.com/v2"
 
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1

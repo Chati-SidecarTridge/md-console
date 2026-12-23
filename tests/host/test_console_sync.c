@@ -1,0 +1,569 @@
+// units: rp/src/console_sync.c rp/src/console_cache.c rp/src/console_content.c rp/src/crc32.c
+/* The cache on the card (console_sync.c, unchanged) against a host that
+ * publishes, corrects and moves games, and a card that runs short of space.
+ * The card is a folder of the computer (FatFs's calls stand in below), the
+ * network a fetch that takes a pass. What it guards: once the cache has
+ * caught up, every file it has is the one the host publishes; a nearly full
+ * card never fetches and removes the same files over and over; the player's
+ * disk copies are never touched. Each case runs in a process of its own, as
+ * after a power-on. */
+#define DIR HOST_DIR /* the computer's; FatFs has a DIR of its own */
+#include <dirent.h>
+#undef DIR
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "aconfig.h"
+#include "console_content.h"
+#include "console_net.h"
+#include "console_sound.h"
+#include "console_sync.h"
+#include "crc32.h"
+#include "ff.h"
+#include "test.h"
+
+#define CARD "build/sync_card"
+#define MB (1024u * 1024u)
+
+/* ---- The card ---- */
+
+static uint64_t card_free;
+static const char *bad_file; /* reading past its first 1 KB fails */
+static FILE *bad_open;
+
+static void host_path(const char *path, char *out) { snprintf(out, 300, "%s%s", CARD, path); }
+
+FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
+  char p[300];
+  host_path(path, p);
+  fp->host = fopen(p, mode & FA_WRITE ? "wb" : "rb");
+  if (bad_file && strstr(path, bad_file)) bad_open = fp->host;
+  return fp->host ? FR_OK : FR_NO_FILE;
+}
+FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+  if (fp->host == bad_open && ftell(fp->host) >= 1024) return FR_DISK_ERR;
+  *br = (UINT)fread(buff, 1, btr, fp->host);
+  return FR_OK;
+}
+FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
+  *bw = (UINT)fwrite(buff, 1, btw, fp->host);
+  return FR_OK;
+}
+FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
+  return fseek(fp->host, (long)ofs, SEEK_SET) == 0 ? FR_OK : FR_DISK_ERR;
+}
+FRESULT f_close(FIL *fp) {
+  if (fp->host == bad_open) bad_open = NULL;
+  fclose(fp->host);
+  return FR_OK;
+}
+FRESULT f_stat(const char *path, FILINFO *fno) {
+  char p[300];
+  struct stat st;
+  host_path(path, p);
+  if (stat(p, &st) != 0) return FR_NO_FILE;
+  fno->fsize = (FSIZE_t)st.st_size;
+  return FR_OK;
+}
+FRESULT f_unlink(const char *path) {
+  char p[300];
+  struct stat st;
+  host_path(path, p);
+  if (stat(p, &st) != 0) return FR_NO_FILE;
+  if (unlink(p) != 0) return FR_DISK_ERR;
+  card_free += (uint64_t)st.st_size;
+  return FR_OK;
+}
+FRESULT f_rename(const char *from, const char *to) {
+  char a[300], b[300];
+  host_path(from, a);
+  host_path(to, b);
+  if (access(b, F_OK) == 0) return FR_EXIST;
+  return rename(a, b) == 0 ? FR_OK : FR_NO_FILE;
+}
+FRESULT f_opendir(DIR *dp, const char *path) {
+  char p[300];
+  host_path(path, p);
+  dp->host = opendir(p);
+  return dp->host ? FR_OK : FR_NO_PATH;
+}
+FRESULT f_readdir(DIR *dp, FILINFO *fno) {
+  struct dirent *e;
+  do e = readdir(dp->host);
+  while (e && e->d_name[0] == '.');
+  snprintf(fno->fname, sizeof fno->fname, "%s", e ? e->d_name : "");
+  return FR_OK;
+}
+FRESULT f_closedir(DIR *dp) {
+  closedir(dp->host);
+  return FR_OK;
+}
+FRESULT f_getfree(const char *path, DWORD *nclst, FATFS **fatfs) {
+  static FATFS fs = {.csize = 1};
+  (void)path;
+  *nclst = (DWORD)(card_free / 512u);
+  *fatfs = &fs;
+  return FR_OK;
+}
+
+static void put_file(const char *root, const char *path, const void *data, unsigned len) {
+  char p[300];
+  snprintf(p, sizeof p, "%s%s", root, path);
+  for (char *c = p + 1; *c; c++) {
+    if (*c != '/') continue;
+    *c = '\0';
+    mkdir(p, 0777);
+    *c = '/';
+  }
+  FILE *f = fopen(p, "wb");
+  fwrite(data, 1, len, f);
+  fclose(f);
+}
+
+/* ---- The host's files, by path under console/ ---- */
+
+typedef struct {
+  char path[40];
+  uint8_t *data;
+  unsigned len;
+  unsigned fetches;
+} hosted_t;
+static hosted_t hosted[600];
+static int n_hosted;
+
+static hosted_t *on_host(const char *path) {
+  for (int i = 0; i < n_hosted; i++) {
+    if (strcmp(hosted[i].path, path) == 0) return &hosted[i];
+  }
+  return NULL;
+}
+
+static uint32_t publish(const char *path, const void *data, unsigned len) {
+  hosted_t *h = on_host(path);
+  if (!h) h = &hosted[n_hosted++];
+  snprintf(h->path, sizeof h->path, "%s", path);
+  h->data = realloc(h->data, len);
+  h->len = len;
+  memcpy(h->data, data, len);
+  return crc32_update(0, data, len);
+}
+
+/* ---- The network: a file whole a pass after it was asked for ---- */
+
+volatile console_net_times_t consoleNetTimes;
+typedef struct { hosted_t *file; char dest[CONSOLE_PATH_MAX]; console_fetch_t state; } fetch_t;
+/* A whole file waits apart for console_net_complete() when the next fetch of
+ * its slot starts first, as console_net.c keeps it. */
+static fetch_t slot[2], waiting[2];
+
+console_net_state_t console_net_state(void) { return CONSOLE_NET_UP; }
+bool console_net_fetch_on(int s, const char *path, const char *dest, uint32_t size, uint32_t crc) {
+  hosted_t *h = on_host(path + strlen("console/"));
+  bool good = h && (size == 0 || (h->len == size && crc32_update(0, h->data, h->len) == crc));
+  if (slot[s].state == CONSOLE_FETCH_READY) waiting[s] = slot[s];
+  slot[s].file = h;
+  snprintf(slot[s].dest, sizeof slot[s].dest, "%s", dest);
+  slot[s].state = good ? CONSOLE_FETCH_READY : CONSOLE_FETCH_FAILED;
+  if (h) h->fetches++;
+  return true;
+}
+bool console_net_fetch(const char *path, const char *dest, uint32_t size, uint32_t crc) {
+  return console_net_fetch_on(0, path, dest, size, crc);
+}
+console_fetch_t console_net_fetch_result_on(int s) {
+  console_fetch_t r = slot[s].state;
+  if (r == CONSOLE_FETCH_FAILED) slot[s].state = CONSOLE_FETCH_IDLE;
+  return r;
+}
+console_fetch_t console_net_fetch_result(void) { return console_net_fetch_result_on(0); }
+console_fetch_t console_net_complete_on(int s) {
+  fetch_t *f = waiting[s].state == CONSOLE_FETCH_READY ? &waiting[s] : &slot[s];
+  if (f->state != CONSOLE_FETCH_READY) return f->state;
+  f->state = CONSOLE_FETCH_IDLE;
+  put_file(CARD, f->dest, f->file->data, f->file->len);
+  card_free -= f->file->len < card_free ? f->file->len : card_free;
+  console_sync_wrote(f->file->len);
+  return CONSOLE_FETCH_DONE;
+}
+console_fetch_t console_net_complete(void) { return console_net_complete_on(0); }
+void console_net_cancel_on(int s) {
+  if (slot[s].state == CONSOLE_FETCH_READY) slot[s].state = CONSOLE_FETCH_FAILED;
+}
+void console_net_cancel(void) { console_net_cancel_on(0); }
+
+/* ---- The rest of the firmware ---- */
+
+unsigned int __rom_in_ram_start__[0x4000];
+uint32_t time_us_32(void) { return 0; }
+void console_sound_tunes_changed(void) {}
+SettingsContext *aconfig_getContext(void) { return NULL; }
+SettingsConfigEntry *settings_find_entry(SettingsContext *ctx, const char *key) {
+  static SettingsConfigEntry margin = {.value = "64"};
+  (void)ctx;
+  return strcmp(key, ACONFIG_PARAM_CACHE_FREE) == 0 ? &margin : NULL;
+}
+
+/* ---- What the host publishes ---- */
+
+typedef struct {
+  uint32_t id;
+  char letter;
+  unsigned version;     /* of its picture and texts: another, other contents */
+  unsigned set_version; /* of its .SET */
+  unsigned big;         /* its picture's size, 0 for a small one */
+} game_t;
+
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) { put16(p, v & 0xFFFF); put16(p + 2, v >> 16); }
+
+static uint32_t publish_item(const char *top, uint32_t id, const char *ext, unsigned version,
+                             unsigned len) {
+  char path[40];
+  uint8_t *data = calloc(1, len);
+  snprintf(path, sizeof path, "%s/%02X/%08X.%s", top, id >> 24, id, ext);
+  int n = snprintf((char *)data, len, "%s v%u", path, version);
+  (void)n;
+  uint32_t crc = publish(path, data, len);
+  free(data);
+  return crc;
+}
+
+static void publish_all(uint32_t serial, const game_t *g, int n, unsigned tune_version) {
+  uint8_t cat[384] = {0};
+  memcpy(cat, "MDCC", 4);
+  put16(cat + 4, CONSOLE_LAYOUT_VERSION);
+  put16(cat + 6, CONSOLE_LETTERS_MAX);
+  put32(cat + 8, serial);
+  for (int l = 0; l < CONSOLE_LETTERS_MAX; l++) {
+    char letter = l == 0 ? '0' : (char)('A' + l - 1), path[40];
+    static uint8_t idx[16 + 128 * 64];
+    int count = 0;
+    memset(idx, 0, sizeof idx);
+    for (int i = 0; i < n; i++) {
+      if (g[i].letter != letter) continue;
+      uint8_t *r = idx + 16 + 128 * count++;
+      put32(r, g[i].id);
+      snprintf((char *)r + 4, 40, "Game %08X", g[i].id);
+      put32(r + 92, g[i].id ^ 0x11111111u);
+      put32(r + 100, g[i].id ^ 0x22222222u);
+      put32(r + 104, publish_item("GAME", g[i].id, "PIC", g[i].version, g[i].big ? g[i].big : 64));
+      put32(r + 108, publish_item("GAME", g[i].id, "PLY", g[i].version, 64));
+      put32(r + 116, publish_item("GAME", g[i].id, "TXT", g[i].version, 64));
+      put32(r + 120, publish_item("MENU", g[i].id ^ 0x11111111u, "MNU", g[i].version, 64));
+      put32(r + 124, publish_item("DISK", g[i].id ^ 0x22222222u, "SET", g[i].set_version, 64));
+    }
+    for (int page = 0; page * 8 < count; page++) { /* a page: its games' ids and versions */
+      char tiles[400] = "";
+      for (int k = page * 8; k < count && k < page * 8 + 8; k++) {
+        uint32_t id = 0;
+        memcpy(&id, idx + 16 + 128 * k, 4);
+        for (int i = 0; i < n; i++) {
+          if (g[i].id != id) continue;
+          snprintf(tiles + strlen(tiles), sizeof tiles - strlen(tiles), "%08X v%u,", id,
+                   g[i].version);
+        }
+      }
+      snprintf(path, sizeof path, "TILE/%c/%02d.TIL", letter, page);
+      uint32_t crc = publish(path, tiles, sizeof tiles);
+      for (int k = page * 8; k < count && k < page * 8 + 8; k++) put32(idx + 16 + 128 * k + 112, crc);
+    }
+    memcpy(idx, "MDCI", 4);
+    put16(idx + 4, 1);
+    put16(idx + 6, (unsigned)count);
+    put16(idx + 8, 128);
+    snprintf(path, sizeof path, "INDEX/%c.IDX", letter);
+    unsigned len = 16u + 128u * (unsigned)count;
+    put16(cat + 16 + 12 * l, (unsigned)count);
+    put16(cat + 18 + 12 * l, 128);
+    put32(cat + 20 + 12 * l, len);
+    put32(cat + 24 + 12 * l, publish(path, idx, len));
+  }
+  uint8_t tunes[16 + 80 * 2] = "MDCU";
+  put16(tunes + 4, 1);
+  put16(tunes + 6, 2);
+  put16(tunes + 8, 80);
+  for (unsigned t = 1; t <= 2; t++) { /* tune 1 changes, tune 2 never */
+    uint8_t ymr[80] = "MDCY", *e = tunes + 16 + 80 * (t - 1);
+    char path[40];
+    put16(ymr + 6, 50);
+    ymr[16] = (uint8_t)('0' + (t == 1 ? tune_version : 0));
+    snprintf(path, sizeof path, "MUSIC/%02u.YMR", t);
+    e[0] = (uint8_t)t;
+    put32(e + 4, sizeof ymr);
+    put32(e + 8, publish(path, ymr, sizeof ymr));
+  }
+  put16(cat + 340, 2);
+  put16(cat + 342, 80);
+  put32(cat + 344, sizeof tunes);
+  put32(cat + 348, publish("MUSIC/TUNES.IDX", tunes, sizeof tunes));
+  publish("CATALOG.BIN", cat, sizeof cat);
+}
+
+/* ---- The menu: wants every game's files, as browsing them all would ---- */
+
+static uint32_t now_ms;
+
+static bool here(const char *path) {
+  char p[300];
+  snprintf(p, sizeof p, "%s/console/%s", CARD, path);
+  return access(p, F_OK) == 0;
+}
+
+static void passes(int n) {
+  console_arrival_t a;
+  for (int i = 0; i < n; i++, now_ms += 20) console_sync_poll(now_ms, &a);
+}
+
+static void want_paths(const char *const *path, int n, int polls) {
+  console_want_t w[CONSOLE_WANTS_MAX] = {0};
+  for (int i = 0; i < n; i++) {
+    hosted_t *h = on_host(path[i]);
+    snprintf(w[i].path, sizeof w[i].path, "%s", path[i]);
+    w[i].size = h->len;
+    w[i].crc = crc32_update(0, h->data, h->len);
+  }
+  console_sync_wants(w, n);
+  passes(polls);
+  console_sync_wants(w, 0);
+}
+
+static void want_everything(void) {
+  for (int i = 0; i < n_hosted; i++) {
+    const char *p = hosted[i].path;
+    if (strncmp(p, "INDEX", 5) != 0 && strcmp(p, "CATALOG.BIN") != 0 && !strstr(p, ".IDX")) {
+      want_paths(&p, 1, 4);
+    }
+  }
+}
+
+/* Every file on the card under a name the host publishes is the host's. */
+static int stale_files(void) {
+  int stale = 0;
+  for (int i = 0; i < n_hosted; i++) {
+    char p[300];
+    snprintf(p, sizeof p, "%s/console/%s", CARD, hosted[i].path);
+    FILE *f = fopen(p, "rb");
+    if (!f) continue;
+    uint8_t *got = malloc(hosted[i].len + 1);
+    size_t len = fread(got, 1, hosted[i].len + 1, f);
+    if (len != hosted[i].len || memcmp(got, hosted[i].data, len) != 0) {
+      fprintf(stderr, "stale on the card: %s\n", hosted[i].path);
+      stale++;
+    }
+    free(got);
+    fclose(f);
+  }
+  return stale;
+}
+
+static unsigned total_fetches(void) {
+  unsigned n = 0;
+  for (int i = 0; i < n_hosted; i++) n += hosted[i].fetches;
+  return n;
+}
+
+static void power_on(uint64_t free_bytes) {
+  card_free = free_bytes;
+  console_sync_init(true);
+  passes(200);
+  CHECK(!console_sync_busy());
+  CHECK(here("CATALOG.BIN") && here("INDEX/A.IDX") && here("MUSIC/TUNES.IDX"));
+}
+
+/* ---- The cases ---- */
+
+#define A_GAMES 12
+static int catalogue(game_t *g) {
+  int n = 0;
+  for (; n < A_GAMES; n++) g[n] = (game_t){0x10000001u + 0x01000000u * (unsigned)n, 'A', 1, 1, 0};
+  g[n++] = (game_t){0x40000001u, 'B', 1, 1, 0};
+  g[n++] = (game_t){0x41000001u, 'B', 1, 1, 0};
+  return n;
+}
+
+static int case_fill(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(1000ull * MB);
+  want_everything();
+  for (int i = 0; i < n_hosted; i++) {
+    if (!strstr(hosted[i].path, ".IDX")) CHECK(here(hosted[i].path));
+  }
+  CHECK_EQ(stale_files(), 0);
+  put_file(CARD, "/console/PLAY/32000001/D01.rw", "saves", 5);
+  TEST_END();
+}
+
+/* After case_fill, on its card: the host corrects, moves and replaces. */
+static int case_update(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  g[0].version = 2;                          /* the same game, another picture */
+  g[1].set_version = 2;                      /* another .SET under its id */
+  g[12].letter = 'A';                        /* a corrected title: B to A, */
+  g[12].version = 2;                         /* with another picture */
+  for (int i = 8; i < A_GAMES; i++) g[i].id += 0x20000000u; /* the last page's games replaced */
+  publish_all(2, g, n, 2);                   /* and tune 1 */
+  power_on(1000ull * MB);
+  CHECK(here("GAME/12/12000001.PIC"));       /* what did not change stayed */
+  CHECK(here("MUSIC/02.YMR"));
+  want_everything();
+  CHECK_EQ(stale_files(), 0);
+  CHECK(here("GAME/40/40000001.PIC"));
+  CHECK(here("TILE/A/01.TIL"));
+  CHECK(here("MUSIC/01.YMR"));
+  CHECK(here("PLAY/32000001/D01.rw"));
+  TEST_END();
+}
+
+/* Under the margin and nothing old to remove: the menu says so, and stops. */
+static int case_full(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(20ull * MB);
+  const char *page[] = {"GAME/10/10000001.PIC", "GAME/10/10000001.PLY", "GAME/10/10000001.TXT",
+                        "MENU/01/01111110.MNU", "DISK/32/32222223.SET"};
+  want_paths(page, 5, 10000); /* 200 s on one game's page */
+  CHECK(console_sync_card_full());
+  CHECK(console_sync_status() != NULL);
+  for (int i = 0; i < 5; i++) CHECK(on_host(page[i])->fetches <= 1);
+  unsigned before = total_fetches();
+  const char *more[] = {"GAME/11/11000001.PIC", "GAME/12/12000001.PIC", "GAME/13/13000001.PIC"};
+  want_paths(more, 3, 10000);
+  CHECK_EQ(total_fetches(), before); /* no room: not even asked for */
+  CHECK(!here("GAME/11/11000001.PIC"));
+  TEST_END();
+}
+
+/* A full card gets out of it once other games have been looked at: what kept
+ * it full is old by then, and goes for what is wanted now. */
+static int case_recovers(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(100ull * MB);
+  const char *old = "GAME/10/10000001.PIC", *next = "GAME/11/11000001.PIC";
+  want_paths(&old, 1, 4);
+  console_sync_wrote(80u * MB); /* something else took the room */
+  passes(400);                  /* the folders walked */
+  want_paths(&next, 1, 400);
+  CHECK(console_sync_card_full());
+  CHECK(here(old) && !here(next));
+  for (uint32_t id = 1; id <= 8; id++) console_sync_seen(id, false);
+  want_paths(&next, 1, 4000);
+  CHECK(!here(old) && here(next));
+  CHECK_EQ(on_host(next)->fetches, 1);
+  TEST_END();
+}
+
+/* Old files to remove: they go, what is on the screen stays, once. */
+static int case_short(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  for (int i = 0; i < n; i++) g[i].big = MB;
+  publish_all(1, g, n, 1);
+  power_on(76ull * MB); /* 12 MB over the margin, 14 MB of pictures wanted */
+  put_file(CARD, "/console/PLAY/32000001/D01.rw", "saves", 5);
+  const char *played = "DISK/32/32222223.SET"; /* the first game's, played */
+  want_paths(&played, 1, 4);
+  console_sync_played(0x32222223u);
+  char last[40] = "";
+  for (int i = 0; i < n; i++) {
+    const char *p = last;
+    snprintf(last, sizeof last, "GAME/%02X/%08X.PIC", g[i].id >> 24, g[i].id);
+    want_paths(&p, 1, 400);
+    CHECK(here(last)); /* the one looked at is there, and stays */
+    CHECK_EQ(on_host(last)->fetches, 1);
+  }
+  CHECK(!here("GAME/10/10000001.PIC")); /* the oldest went */
+  CHECK(here(played)); /* as old, but kept */
+  CHECK(!console_sync_card_full());
+  CHECK(card_free >= 63ull * MB);
+  CHECK(here("PLAY/32000001/D01.rw"));
+  TEST_END();
+}
+
+/* A game opened, and one played, while the folders are walked for old files:
+ * theirs stay. */
+static int case_opened_meanwhile(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  publish_all(1, g, n, 1);
+  power_on(1000ull * MB);
+  want_everything();
+  for (uint32_t id = 1; id <= 8; id++) console_sync_seen(id, false); /* all are old */
+  console_sync_wrote(940u * MB); /* the card runs short: the walk starts */
+  passes(100); /* half of it: GAME's folders seen */
+  console_sync_seen(0x10000001u, false);
+  console_sync_played(0x32222223u);
+  for (uint32_t id = 11; id <= 16; id++) console_sync_seen(id, false); /* six after them */
+  passes(100);
+  CHECK(!here("GAME/11/11000001.PIC")); /* old files did go */
+  CHECK(here("GAME/10/10000001.PIC"));
+  CHECK(here("DISK/32/32222223.SET"));
+  CHECK(!console_sync_card_full());
+  TEST_END();
+}
+
+/* The card fails while the new list is compared: the update is not done, and
+ * is once the card reads again. On case_fill's card. */
+static int case_card_error(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  for (int i = 0; i < A_GAMES; i++) g[i].version = 2;
+  publish_all(2, g, n, 1);
+  bad_file = "INDEX/A.NEW";
+  card_free = 1000ull * MB;
+  console_sync_init(true);
+  passes(400);
+  CHECK(here("CATALOG.BIN") && on_host("CATALOG.BIN")->fetches == 1);
+  CHECK(!console_sync_busy()); /* waiting to try again */
+  bad_file = NULL;
+  passes(4000); /* past the retry */
+  want_everything();
+  CHECK_EQ(stale_files(), 0);
+  CHECK(here("GAME/1B/1B000001.PIC"));
+  TEST_END();
+}
+
+static int case_look_ahead(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(100ull * MB);
+  CHECK(!console_sync_low_space());
+  console_sync_wrote(32u * MB); /* 68 MB: over the margin, under it and 8 MB */
+  CHECK(console_sync_low_space());
+  CHECK(!console_sync_card_full());
+  TEST_END();
+}
+
+static int run(const char *name, int (*test)(void), bool new_card) {
+  if (new_card && system("rm -rf " CARD) != 0) return 1;
+  printf("%s: ", name);
+  fflush(stdout);
+  pid_t pid = fork();
+  if (pid == 0) {
+    int failed = test();
+    fflush(stdout);
+    _exit(failed);
+  }
+  int status = 0;
+  waitpid(pid, &status, 0);
+  return status != 0;
+}
+
+int main(void) {
+  int failed = run("an empty card filled", case_fill, true);
+  failed |= run("a changed catalogue", case_update, false);
+  failed |= run("an empty card filled again", case_fill, true);
+  failed |= run("a card error in an update", case_card_error, false);
+  failed |= run("a full card", case_full, true);
+  failed |= run("a full card recovers", case_recovers, true);
+  failed |= run("a card short of space", case_short, true);
+  failed |= run("a game opened meanwhile", case_opened_meanwhile, true);
+  failed |= run("room for look-ahead", case_look_ahead, true);
+  return failed;
+}

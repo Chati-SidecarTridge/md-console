@@ -207,11 +207,12 @@ function needs to implement /  GET_SECTOR_SIZE command. */
 / System Configurations
 /---------------------------------------------------------------------------*/
 
-#if defined(_DEBUG) && (_DEBUG != 0)
+/* Tiny in every build: each FIL shares the volume's sector buffer instead of
+   carrying 512 bytes of its own. The cache's card paths keep a FIL in one
+   frame while a function they call opens another, and with FF_FS_TINY 0
+   reading the catalogue overflowed core 0's 4 KB stack. One setting for both
+   builds also makes a debug build's card timings a release build's. */
 #define FF_FS_TINY 1
-#else
-#define FF_FS_TINY 0
-#endif
 /* This option switches tiny buffer configuration. (0:Normal or 1:Tiny)
 /  At the tiny configuration, size of file object (FIL) is shrinked FF_MAX_SS
 bytes. /  Instead of private sector buffer eliminated from the file object,

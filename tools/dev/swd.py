@@ -19,6 +19,9 @@ Usage:
     python3 tools/dev/swd.py ikbd-log OUT [--seconds S] [--elf ELF]
     python3 tools/dev/swd.py stopwatch [--seconds S] [--elf ELF]
     python3 tools/dev/swd.py heap [--elf ELF] [--watch SECONDS] [--csv FILE]
+    python3 tools/dev/swd.py gdb [--elf ELF] [--script FILE]... [--ex CMD]... [--seconds S]
+    python3 tools/dev/swd.py st-reset [--elf ELF]
+    python3 tools/dev/swd.py hello ELF [--timeout S]
     python3 tools/dev/swd.py select short|long|release [--hold-ms MS] [--force]
     python3 tools/dev/swd.py key KEY... [--press | --release] [--elf ELF]
     python3 tools/dev/swd.py app NAME [WORD ...] [--elf ELF]
@@ -124,6 +127,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -142,6 +146,15 @@ SELECT_SHORT_MS = 300
 WATCHDOG_REASON = 0x40058008
 WATCHDOG_SCRATCH0 = 0x4005800C
 GDB_PORT = 3333
+# TIMER's DBGPAUSE (RP2040): 0 keeps the timer running while a core is held in
+# debug, so the firmware's waits do not stretch across a GDB session.
+TIMER_DBGPAUSE = 0x4005402C
+GDB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gdb")
+# No GDB memory map from OpenOCD (building one probes the flash with a routine
+# in the work area); GDB gets the flash as a read-only region of its own
+# instead, so breakpoints there are hardware ones.
+GDB_FLASH_REGION = ["-ex", "set mem inaccessible-by-default off",
+                    "-ex", "mem 0x10000000 0x11000000 ro"]
 # The counters `counters` reads without halting and `postmortem` prints, with
 # their labels: plain globals and a few static variables with unique names.
 COUNTERS = (("stSessionHellos", "ST hellos"),
@@ -466,6 +479,66 @@ def matching_elf(explicit: str | None) -> str:
         if expected and read_build_id(elf) == expected:
             return elf
     raise SwdError("no cached ELF matches the RP's build ID: pass --elf")
+
+
+def quiet_card(elf: str | None = None) -> str | None:
+    """Ask md-console to leave the card alone before the RP is stopped or
+    restarted (a flash, a halt, a reset): it stops its downloads, their files
+    closed, and answers in consoleQuietAck. A halt in the middle of a card
+    write once left a card that would not mount. Returns the ELF it was asked
+    through, for unquiet_card(), or None when the running image is unknown or
+    has no such flag (then nothing was asked: a warning says so)."""
+    try:
+        elf = elf or matching_elf(None)
+    except SwdError:
+        print("warning: the RP's image is unknown: the card was not asked to go quiet",
+              file=sys.stderr)
+        return None
+    sym = elf_symbols(elf, "consoleQuiet", "consoleQuietAck")
+    if "consoleQuiet" not in sym or "consoleQuietAck" not in sym:
+        print("warning: this image has no quiet flag: the card was not asked to go quiet",
+              file=sys.stderr)
+        return None
+    quiet, ack = sym["consoleQuiet"][0], sym["consoleQuietAck"][0]
+    openocd(f"targets {CORES[0]}", f"mww 0x{quiet:08x} 1")
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if read_words([ack])[0] == 1:
+            print("the card is quiet")
+            return elf
+        time.sleep(0.1)
+    raise SwdError("md-console did not leave the card alone within 5 s: the RP is not "
+                   "stopped (its card may be busy)")
+
+
+def unquiet_card(elf: str | None) -> None:
+    """md-console back to its card after quiet_card(), the RP still running."""
+    if not elf:
+        return
+    sym = elf_symbols(elf, "consoleQuiet", "consoleQuietAck")
+    openocd(f"targets {CORES[0]}", f"mww 0x{sym['consoleQuietAck'][0]:08x} 0",
+            f"mww 0x{sym['consoleQuiet'][0]:08x} 0")
+
+
+def cmd_quiet(args: argparse.Namespace) -> int:
+    if args.resume:
+        unquiet_card(matching_elf(args.elf))
+        print("md-console back to its card")
+        return 0
+    quiet_card(args.elf)  # an unknown image only warns; no answer is an error
+    return 0
+
+
+def halting(fn):
+    """A command that halts the RP and lets it go again: the card left alone
+    for the halt, md-console back to it after."""
+    def run(args: argparse.Namespace) -> int:
+        elf = quiet_card(getattr(args, "elf", None))
+        try:
+            return fn(args)
+        finally:
+            unquiet_card(elf)
+    return run
 
 
 def cartridge_window(elf: str) -> int:
@@ -956,6 +1029,173 @@ def cmd_counters(args: argparse.Namespace) -> int:
         return 0
 
 
+# console_net_times_t (rp/src/include/console_net.h), word by word.
+DOWNLOAD_FIELDS = ("files", "startUs", "headersUs", "bodyUs", "seenUs",
+                   "closeUs", "renameUs", "gapUs", "gaps", "checkUs",
+                   "checks", "bytes")
+DOWNLOAD_PHASES = (("startUs", "start"), ("headersUs", "headers"),
+                   ("bodyUs", "body"), ("seenUs", "seen"),
+                   ("closeUs", "close"), ("renameUs", "rename"))
+
+
+def downloads_summary(v: dict[str, int]) -> str:
+    """Per-file averages of a span of console_net_times_t."""
+    files = v["files"]
+    if files == 0:
+        return "no file fetched"
+    each = sum(v[f] for f, _ in DOWNLOAD_PHASES) / files / 1000
+    parts = ", ".join(f"{label} {v[f] / files / 1000:.1f}"
+                      for f, label in DOWNLOAD_PHASES)
+    line = (f"{files} files, {v['bytes'] // files} B each, {each:.1f} ms each: "
+            f"{parts} ms")
+    if v["gaps"]:
+        line += f"; gap {v['gapUs'] / v['gaps'] / 1000:.1f} ms ({v['gaps']})"
+    if v["checks"]:
+        line += (f"; card check {v['checkUs'] / v['checks']:.0f} us "
+                 f"({v['checks']}, {v['checks'] / files:.1f} a file)")
+    return line
+
+
+def cmd_downloads(args: argparse.Namespace) -> int:
+    """Where a downloaded file's time goes (consoleNetTimes), averaged per
+    file: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleNetTimes")
+    if "consoleNetTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleNetTimes")
+    base = sym["consoleNetTimes"][0]
+    addrs = [base + 4 * i for i in range(len(DOWNLOAD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(DOWNLOAD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + downloads_summary(prev),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["files"] < prev["files"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in DOWNLOAD_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in DOWNLOAD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + downloads_summary(span), flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+FRAME_FIELDS = ("passes", "loopUs", "menuUs", "wantsUs", "walkUs", "syncUs",
+                "publishUs", "netUs", "soundUs", "longestUs", "aheadUs",
+                "searchUs", "listUs", "over20", "over40", "over60", "over100",
+                "over200")
+
+
+def frames_summary(v: dict[str, int], seconds: float | None) -> str:
+    """Per-pass averages of a span of console_frame_times_t: the menu split
+    into what to fetch (the walk apart), the cache's poll, the publish and the
+    rest (drawing, the controls, pictures); then the network and the sound."""
+    passes = v["passes"]
+    if passes == 0:
+        return "no pass"
+    def ms(f: str) -> float:
+        return v[f] / passes / 1000
+    rest = ms("menuUs") - ms("wantsUs") - ms("syncUs") - ms("publishUs")
+    line = (f"{passes} passes" +
+            (f" ({passes / seconds:.1f}/s)" if seconds else "") +
+            f", {ms('loopUs'):.1f} ms each: menu {ms('menuUs'):.1f} "
+            f"(wants {ms('wantsUs'):.1f}: ahead {ms('aheadUs'):.1f}, "
+            f"search {ms('searchUs'):.1f}, list {ms('listUs'):.1f} "
+            f"with walk {ms('walkUs'):.1f}, the rest "
+            f"{ms('wantsUs') - ms('aheadUs') - ms('searchUs') - ms('listUs'):.1f}; "
+            f"sync {ms('syncUs'):.1f}; publish {ms('publishUs'):.1f}; "
+            f"rest {rest:.1f}), net {ms('netUs'):.1f}, sound {ms('soundUs'):.1f}, "
+            f"other {ms('loopUs') - ms('menuUs') - ms('netUs') - ms('soundUs'):.1f} ms"
+            f"; passes over 20/40/60/100/200 ms: {v['over20']}/{v['over40']}/"
+            f"{v['over60']}/{v['over100']}/{v['over200']}")
+    return line
+
+
+def cmd_frames(args: argparse.Namespace) -> int:
+    """Where the main loop's time goes (consoleFrameTimes), averaged per
+    pass: since boot, or with --watch over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "consoleFrameTimes")
+    if "consoleFrameTimes" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no consoleFrameTimes")
+    base = sym["consoleFrameTimes"][0]
+    addrs = [base + 4 * i for i in range(len(FRAME_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(FRAME_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + frames_summary(prev, None) +
+          f"; longest pass {prev['longestUs'] / 1000:.1f} ms", flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            if now["passes"] < prev["passes"]:
+                print(time.strftime("%H:%M:%S ") + "the RP restarted", flush=True)
+                prev = {f: 0 for f in FRAME_FIELDS}
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in FRAME_FIELDS}
+            print(time.strftime("%H:%M:%S ") + frames_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+CARD_FIELDS = ("reads", "readSectors", "readUs", "writes", "writeSectors",
+               "writeUs")
+
+
+def card_summary(v: dict[str, int], seconds: float | None) -> str:
+    """A span of sdcardTraffic: FatFs's reads and writes, their sectors and
+    time, per second over a span."""
+    per = f" a second" if seconds else ""
+    k = seconds or 1
+    def part(op: str) -> str:
+        n, sec, us = v[op + "s"], v[op + "Sectors"], v[op + "Us"]
+        each = f", {us / n / 1000:.2f} ms each, {us / sec:.0f} us a sector" if n else ""
+        return (f"{op}s {n / k:.0f}{per} ({sec / k:.0f} sectors, "
+                f"{us / k / 1000:.0f} ms{each})")
+    return part("read") + "; " + part("write")
+
+
+def cmd_card(args: argparse.Namespace) -> int:
+    """The card's traffic (sdcardTraffic): since boot, or with --watch per
+    second over each span."""
+    elf = matching_elf(args.elf)
+    sym = elf_symbols(elf, "sdcardTraffic")
+    if "sdcardTraffic" not in sym:
+        raise SwdError(f"{os.path.basename(elf)} has no sdcardTraffic")
+    base = sym["sdcardTraffic"][0]
+    addrs = [base + 4 * i for i in range(len(CARD_FIELDS))]
+
+    def read() -> dict[str, int]:
+        return dict(zip(CARD_FIELDS, read_words(addrs)))
+
+    prev = read()
+    print(time.strftime("%H:%M:%S ") + "since boot: " + card_summary(prev, None),
+          flush=True)
+    try:
+        while args.watch:
+            time.sleep(args.watch)
+            now = read()
+            span = {f: (now[f] - prev[f]) & 0xFFFFFFFF for f in CARD_FIELDS}
+            print(time.strftime("%H:%M:%S ") + card_summary(span, args.watch),
+                  flush=True)
+            prev = now
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def ikbd_log_summary(samples: list[int], missed: int) -> str:
     """What a recording holds, and the ST's byte counts checked against the
     IKBD bytes between them. A gap in the recording restarts the check."""
@@ -1104,7 +1344,108 @@ def include_defines() -> dict[str, int]:
     return header_defines(*sorted(glob.glob(os.path.join(INCLUDE_DIR, "*.h"))))
 
 
+def cmd_st_reset(args: argparse.Namespace) -> int:
+    """Ask the ST for a cold reset: CART_CMD_RESET in the command sentinel of
+    the image the RP runs now (userfw acts on it within a frame, waits a
+    couple of seconds, then resets; from GEM it does nothing). flash.sh
+    --reset-st sends it just before it flashes, so the ST boots the new
+    image."""
+    elf = matching_elf(args.elf)
+    defs = include_defines()
+    sentinel = cartridge_window(elf) + defs["CART_CMD_SENTINEL_OFFSET"]
+    value = defs["CART_CMD_RESET"]
+    value = ((value & 0xFFFF) << 16) | (value >> 16)  # cart_asM68kLong
+    openocd(f"targets {CORES[0]}", f"mww 0x{sentinel:08x} 0x{value:08x}")
+    print(f"ST reset requested (sentinel 0x{sentinel:08x})")
+    return 0
+
+
+def cmd_hello(args: argparse.Namespace) -> int:
+    """Wait until the ST has said hello to this ELF's image: after a flash,
+    proof that the ST booted it (0 hellos: it booted before the image was
+    there, and needs a reset by hand)."""
+    hellos = elf_symbols(args.elf, "stSessionHellos").get("stSessionHellos")
+    if not hellos:
+        raise SwdError(f"{args.elf} has no stSessionHellos")
+    started = time.time()
+    while time.time() - started < args.timeout:
+        if read_words([hellos[0]])[0]:
+            print(f"the ST booted the new image ({time.time() - started:.0f} s)")
+            return 0
+        time.sleep(1.0)
+    print(f"no hello from the ST within {args.timeout:.0f} s: reset the ST by hand")
+    return 1
+
+
+def cmd_gdb(args: argparse.Namespace) -> int:
+    """GDB on the running RP, through an OpenOCD GDB server as postmortem's.
+
+    Loads tools/dev/gdb/console.gdb (this firmware's commands) and each
+    --script. With --ex, runs those commands in batch and leaves the RP
+    running. With --seconds, the scripts set their breakpoints and the RP runs
+    for that long, printing what each breakpoint's commands print; then GDB
+    interrupts, resumes both cores and detaches. With neither, an interactive
+    session. The timer keeps running while GDB holds the cores, so the
+    firmware's waits do not stretch. Only one program can hold the probe: no
+    other swd.py command works while a session is open. From
+    vcs-rom-emulator's swd.py gdb (itself from md-rom-emulator's)."""
+    elf = matching_elf(args.elf)
+    gdb = gdb_command()
+    server = openocd_command() + [
+        "-c", f"gdb_port {GDB_PORT}", "-c", "tcl_port disabled",
+        "-c", "telnet_port disabled", "-c", "gdb_memory_map disable"]
+    proc = subprocess.Popen(server, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        ready = False
+        while time.monotonic() < deadline:
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if f"port {GDB_PORT}" in line:
+                ready = True
+                break
+        if not ready:
+            raise SwdError("OpenOCD did not start its GDB server")
+        # Drain OpenOCD's output so it never blocks on a full pipe.
+        threading.Thread(target=proc.stdout.read, daemon=True).start()
+        argv = [gdb, "-nx", "-q", elf,
+                "-ex", "set pagination off", "-ex", "set confirm off",
+                *GDB_FLASH_REGION,
+                "-ex", f"target extended-remote localhost:{GDB_PORT}",
+                "-ex", f"monitor mww 0x{TIMER_DBGPAUSE:08x} 0",
+                "-x", os.path.join(GDB_DIR, "console.gdb")]
+        for script in args.script:
+            argv += ["-x", script]
+        if args.ex:
+            argv[1:1] = ["-batch"]
+            for c in args.ex:
+                argv += ["-ex", c]
+            argv += ["-ex", "monitor resume", "-ex", "detach"]
+            subprocess.call(argv, timeout=120)
+        elif args.seconds is None:
+            subprocess.call(argv)
+        else:
+            gdb_proc = subprocess.Popen(argv + ["-ex", "continue"],
+                                        stdin=subprocess.PIPE, text=True)
+            time.sleep(args.seconds)
+            gdb_proc.send_signal(signal.SIGINT)
+            time.sleep(1)
+            gdb_proc.communicate("monitor resume\ndetach\nquit\n", timeout=30)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    # As after postmortem: clear the debug enable GDB leaves on both cores.
+    return cmd_resume(args)
+
+
 def cmd_select(args: argparse.Namespace) -> int:
+    if args.press != "release":
+        quiet_card()  # a press restarts the RP
     defs = include_defines()
     gpio = defs["SELECT_GPIO"]
     ctrl = IO_BANK0 + 4 + 8 * gpio
@@ -1299,6 +1640,7 @@ def quiesce_commands() -> list[str]:
 
 
 def cmd_program(args: argparse.Namespace) -> int:
+    quiet_card()  # the running image's card left alone before the flash
     # Not OpenOCD's `program`: it resets with OpenOCD's own sequence first,
     # which leaves DMA running (see quiesce_commands) and touches core 1.
     out = openocd(*quiesce_commands(), f"flash write_image erase {args.elf}",
@@ -1313,6 +1655,7 @@ def cmd_program(args: argparse.Namespace) -> int:
 
 
 def cmd_reset(args: argparse.Namespace) -> int:
+    quiet_card()
     chip_reset()
     print("chip reset (watchdog-style, both cores together)")
     return 0
@@ -1358,6 +1701,33 @@ def build_parser() -> argparse.ArgumentParser:
     cn.add_argument("--watch", type=float, metavar="SECONDS",
                     help="print what changed every SECONDS until Ctrl-C")
     cn.set_defaults(func=cmd_counters)
+
+    dl = sub.add_parser("downloads", help="where a downloaded file's time "
+                        "goes, per file, without halting")
+    dl.add_argument("--elf")
+    dl.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the files of each SECONDS until Ctrl-C")
+    dl.set_defaults(func=cmd_downloads)
+
+    qt = sub.add_parser("quiet", help="ask md-console to leave the card alone before a "
+                        "halt or a restart (--resume: back to it)")
+    qt.add_argument("--elf")
+    qt.add_argument("--resume", action="store_true")
+    qt.set_defaults(func=cmd_quiet)
+
+    fr = sub.add_parser("frames", help="where the main loop's time goes, per "
+                        "pass, without halting")
+    fr.add_argument("--elf")
+    fr.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="the passes of each SECONDS until Ctrl-C")
+    fr.set_defaults(func=cmd_frames)
+
+    cd = sub.add_parser("card", help="the card's reads and writes, without "
+                        "halting")
+    cd.add_argument("--elf")
+    cd.add_argument("--watch", type=float, metavar="SECONDS",
+                    help="per second over each SECONDS until Ctrl-C")
+    cd.set_defaults(func=cmd_card)
 
     il = sub.add_parser("ikbd-log", help="record the IKBD decoder's input "
                         "(debug builds)")
@@ -1412,6 +1782,29 @@ def build_parser() -> argparse.ArgumentParser:
     hp.add_argument("--csv", help="also append each sample to this CSV file")
     hp.set_defaults(func=cmd_heap)
 
+    sr = sub.add_parser("st-reset", help="ask the ST for a cold reset (the running image's sentinel)")
+    sr.add_argument("--elf")
+    sr.set_defaults(func=cmd_st_reset)
+
+    he = sub.add_parser("hello", help="wait until the ST says hello to this image")
+    he.add_argument("elf")
+    he.add_argument("--timeout", type=float, default=30.0)
+    he.set_defaults(func=cmd_hello)
+
+    gd = sub.add_parser("gdb", help="GDB on the running RP, with this "
+                        "firmware's commands (tools/dev/gdb); --ex for batch "
+                        "commands, --seconds for a timed run of breakpoint "
+                        "scripts")
+    gd.add_argument("--script", action="append", default=[],
+                    help="a GDB script to load (repeatable)")
+    gd.add_argument("--ex", action="append", default=[],
+                    help="a GDB command to run in batch (repeatable)")
+    gd.add_argument("--seconds", type=float,
+                    help="run the scripts' breakpoints for this long, then "
+                    "resume and detach")
+    gd.add_argument("--elf")
+    gd.set_defaults(func=halting(cmd_gdb))
+
     se = sub.add_parser("select", help="press the SELECT button")
     se.add_argument("press", choices=("short", "long", "release"))
     se.add_argument("--hold-ms", type=int)
@@ -1426,7 +1819,7 @@ def build_parser() -> argparse.ArgumentParser:
     pm = sub.add_parser("postmortem", help="halt, dump backtraces, resume")
     pm.add_argument("--elf")
     pm.add_argument("--leave-halted", action="store_true")
-    pm.set_defaults(func=cmd_postmortem)
+    pm.set_defaults(func=halting(cmd_postmortem))
 
     return p
 

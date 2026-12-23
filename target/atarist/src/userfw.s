@@ -129,6 +129,12 @@ UFW_VBL_COUNT         equ $00077F90          ; word
 UFW_FRAME_VBL         equ $00077F92          ; word
 ; The stopwatch's wraps (TIME_STUDY).
 UFW_SW_WRAPS          equ $00077F94          ; word
+; The sound chip's register writes from the RP (userfw_ym): where the next
+; drain starts in YM_RING_ADDR, and who owns the chip now (YM_MODE_*).
+UFW_YM_POS            equ $00077F96          ; word
+UFW_YM_OWNED          equ $00077F98          ; word
+; The display's rate as TOS left it (SYNC_MODE), given back on the way out.
+UFW_SYNC_SAVE         equ $00077F9A          ; word (the byte in the low half)
 UFW_VBL_VEC_SAVE      equ $00077FE0          ; longword: TOS VBL vector ($70)
 UFW_PHYSBASE_SAVE     equ $00077FE8          ; longword: XBIOS Physbase result
 UFW_SCREEN_PAGE       equ $00077FEC          ; longword: current draw page address
@@ -273,6 +279,7 @@ UFW_PRE_RESET_WAIT    equ $FFFFF
 
 ; Screen pages live just below TOS RAM top (TT-style 256 KB ST RAM
 ; assumption -- screens land at $70000/$78000, matching md-sprites-demo).
+SYNC_MODE             equ $FFFF820A          ; shifter: bit 1 set = 50 Hz
 UFW_SCREEN_A          equ $00070000
 UFW_SCREEN_B          equ $00078000
 UFW_SCREEN_XOR        equ (UFW_SCREEN_A ^ UFW_SCREEN_B)
@@ -290,6 +297,7 @@ YM_DATA               equ $FFFF8802
 YM_REG_MIXER          equ 7                  ; tone+noise enables
 YM_REG_CHA_VOL        equ 8                  ; channel A volume (low 4 bits)
 YM_REG_CHB_VOL        equ 9                  ; channel B volume (low 4 bits)
+YM_REG_CHC_VOL        equ 10                 ; channel C volume (low 4 bits)
 YM_MIXER_DAC_CHA      equ $FE                ; tone A enabled, all other tones/noise off, ports out
 YM_MIXER_DAC_AB       equ $FC                ; tones A AND B enabled, tone C off, all noise off, ports out (Ghostbusters dual-channel fake DAC)
 
@@ -473,14 +481,16 @@ MFP_GPIP4_BIT         equ 6          ; IERB / IMRB bit of the ACIA interrupt
 ; Hello (rp/src/include/st_session.h): the ST and the RP reboot
 ; independently and the RP keeps its state across an ST reset, the command
 ; sentinel included, so after an exit to GEM the next boot would read
-; CMD_BOOT_GEM and leave at once. userfw says hello at every boot with three
-; ROM3 reads, the TOS version's two bytes then the machine; on the hello the
+; CMD_BOOT_GEM and leave at once. userfw says hello at every boot with four
+; ROM3 reads, the TOS version's two bytes, its country (the ROM header's
+; os_conf, for the keyboard's layout), then the machine; on the hello the
 ; RP writes CMD_NOP to the sentinel and starts its session over. Windows and
 ; the machine byte: see cart_shared.h and st_session.h.
 P_COOKIES             equ $5A0        ; _p_cookies: the cookie jar, 0 on TOS 1.0x
 RESET_VECTOR_HI       equ $4          ; high word of the reset PC: $00FC on a 192 KB TOS
 TOS_ROM_192K          equ $FC0000     ; TOS header (version word at +2), 192 KB TOS
 TOS_ROM_256K          equ $E00000     ; TOS header, 256 KB TOS and later
+TOS_OS_CONF           equ $1A         ; os_conf from the version word: country << 1 | PAL
 
 ; Save area for vectors + MFP regs we'll restore on ESC exit. Lives
 ; in the top 32 bytes of the 4 KB copied-code area below ST screen
@@ -519,6 +529,7 @@ userfw:
     lea     TOS_ROM_256K+2, a0
 .hello_tos:
     move.w  (a0), d1                      ; TOS version, e.g. $0206
+    move.w  TOS_OS_CONF(a0), d2           ; os_conf: the country in bits 15..1
     moveq   #0, d0
     move.b  d1, d0                        ; low byte
     lsr.w   #8, d1                        ; high byte
@@ -526,6 +537,10 @@ userfw:
     tst.b   (a0, d1.w)
     lea     ST_TOS_LO_WINDOW, a0
     tst.b   (a0, d0.w)
+    lsr.w   #1, d2
+    andi.w  #$00FF, d2                    ; the country, e.g. 1 Germany, 3 UK
+    lea     ST_COUNTRY_WINDOW, a0
+    tst.b   (a0, d2.w)
     moveq   #0, d0                        ; no cookie jar: an ST
     move.l  P_COOKIES.w, d1
     beq.s   .hello_send
@@ -556,6 +571,16 @@ userfw:
     trap    #14
     addq.l  #2, sp
     move.l  d0, UFW_PHYSBASE_SAVE    ; saved screen base lives in RAM now
+
+    ; The display at 50 Hz on every machine: everything is paced by the
+    ; VBL, and at 60 Hz (a US TOS) a frame's copy does not fit in one VBL
+    ; and the music, a frame of registers a VBL, plays 20% fast. Bit 1 of
+    ; SYNC_MODE is 50 Hz; the rest of the byte is kept.
+    moveq   #0, d0
+    move.b  SYNC_MODE.w, d0
+    move.w  d0, UFW_SYNC_SAVE
+    bset    #1, d0
+    move.b  d0, SYNC_MODE.w
 
     ; A blitter? XBIOS Blitmode(-1): bit 1 set when there is one (an STE,
     ; a Mega STE, a Mega ST fitted with one). Told to the RP once.
@@ -689,20 +714,9 @@ userfw:
     ; Reg 8 (ch A volume) is latched LAST so the first Timer-B fire
     ; can write ch A immediately; the handler toggles to reg 9
     ; (ch B) mid-fire and back to reg 8 at the end.
-    move.b  #YM_REG_MIXER, YM_SELECT.w
-    move.b  #YM_MIXER_DAC_AB, YM_DATA.w   ; $FC: tones A+B on, tone C off, all noise off, ports out
-    move.b  #0, YM_SELECT.w
-    move.b  #0, YM_DATA.w                 ; R0 = ch A fine period
-    move.b  #1, YM_SELECT.w
-    move.b  #0, YM_DATA.w                 ; R1 = ch A coarse period
-    move.b  #2, YM_SELECT.w
-    move.b  #0, YM_DATA.w                 ; R2 = ch B fine period
-    move.b  #3, YM_SELECT.w
-    move.b  #0, YM_DATA.w                 ; R3 = ch B coarse period
-    move.b  #YM_REG_CHB_VOL, YM_SELECT.w  ; latch reg 9 to zero ch B
-    move.b  #0, YM_DATA.w                 ; ch B vol = 0 (silence)
-    move.b  #YM_REG_CHA_VOL, YM_SELECT.w  ; latch reg 8 (next YM_DATA writes hit ch A volume)
-    move.b  #0, YM_DATA.w                 ; ch A vol = 0 (silence)
+    bsr     ym_samples_state
+    clr.w   UFW_YM_POS                    ; the RP's ring starts empty
+    clr.w   UFW_YM_OWNED                  ; YM_MODE_SAMPLES
 
     ; --- Timer-B setup (audio @ ~5,585 Hz) -----------------------
     ; Install our handler at $120 (overrides the dummy installed
@@ -860,6 +874,8 @@ userfw:
     tst.w   UFW_VBL_FLAG
     bne.s   .wait_vbl
     STUDY_POINT STUDY_POINT_WAKE
+
+    bsr     userfw_ym                     ; the RP's sound chip writes
 
     ifne    FBDRV_DEBUG_MARKS
     move.w  #BLIT_MARK_VSYNC, PALETTE_IDX0.w   ; border = vsync mark
@@ -1130,6 +1146,7 @@ userfw:
     beq.s   .exit_sound
     clr.b   DMA_SND_CTRL.w
 .exit_sound:
+    bsr     ym_silence                    ; the RP's music may have been playing
 
     ; Recompute the save-area pointer from UFW_PHYSBASE_SAVE in
     ; case anything clobbered A5 during the run.
@@ -1157,6 +1174,7 @@ userfw:
 
     ; Restore TOS's VBL vector ($70 save from UFW_VBL_VEC_SAVE).
     move.l  UFW_VBL_VEC_SAVE, VBL_VECTOR.w
+    move.b  UFW_SYNC_SAVE+1, SYNC_MODE.w ; the display's rate as TOS set it
 
     ; Give TOS its mouse and joysticks back (see IKBD_CMD_RESET_HDR).
     IKBD_SEND IKBD_CMD_JOY_EVENTS
@@ -1191,6 +1209,7 @@ userfw:
     beq.s   .reset_sound
     clr.b   DMA_SND_CTRL.w                ; nothing plays from a ring TOS reuses
 .reset_sound:
+    bsr     ym_silence                    ; no note held through the stub's wait
     lea     userfw_reset_stub(pc), a1
     lea     UFW_RESET_STUB, a2
     moveq   #((userfw_reset_stub_end - userfw_reset_stub) / 2) - 1, d0
@@ -1255,6 +1274,90 @@ userfw_vbl:
     move.l  (sp)+, d0
     clr.w   UFW_VBL_FLAG
     rte
+
+; -------------------------------------------------------------------
+; ym_samples_state -- the YM as the template's sampled sound needs it:
+; tones A and B on at period 0 (a DC level the volumes shape), tone C and
+; the noise off, both volumes 0, register 8 latched for Timer-B's first
+; write. At boot, and when the RP gives the chip back (userfw_ym).
+ym_samples_state:
+    move.b  #YM_REG_MIXER, YM_SELECT.w
+    move.b  #YM_MIXER_DAC_AB, YM_DATA.w   ; $FC: tones A+B on, tone C off, all noise off, ports out
+    move.b  #0, YM_SELECT.w
+    move.b  #0, YM_DATA.w                 ; R0 = ch A fine period
+    move.b  #1, YM_SELECT.w
+    move.b  #0, YM_DATA.w                 ; R1 = ch A coarse period
+    move.b  #2, YM_SELECT.w
+    move.b  #0, YM_DATA.w                 ; R2 = ch B fine period
+    move.b  #3, YM_SELECT.w
+    move.b  #0, YM_DATA.w                 ; R3 = ch B coarse period
+    move.b  #YM_REG_CHB_VOL, YM_SELECT.w  ; latch reg 9 to zero ch B
+    move.b  #0, YM_DATA.w                 ; ch B vol = 0 (silence)
+    move.b  #YM_REG_CHA_VOL, YM_SELECT.w  ; latch reg 8 (next YM_DATA writes hit ch A volume)
+    move.b  #0, YM_DATA.w                 ; ch A vol = 0 (silence)
+    rts
+
+; -------------------------------------------------------------------
+; ym_silence -- channels A, B and C at volume 0: on the way out to GEM and
+; before a cold reset, whatever the RP's ring left playing.
+ym_silence:
+    move.b  #YM_REG_CHA_VOL, YM_SELECT.w
+    clr.b   YM_DATA.w
+    move.b  #YM_REG_CHB_VOL, YM_SELECT.w
+    clr.b   YM_DATA.w
+    move.b  #YM_REG_CHC_VOL, YM_SELECT.w
+    clr.b   YM_DATA.w
+    rts
+
+; -------------------------------------------------------------------
+; userfw_ym -- the RP's sound chip writes (the menu's music and sounds),
+; once a VBL, right after the wake:
+;   1. Who owns the chip (YM_MODE_ADDR), when it changes. On the YM path
+;      Timer-B plays the template's samples on channels A and B: when the
+;      RP takes the chip (YM_MODE_REGISTERS) Timer-B stops; when it gives it
+;      back (YM_MODE_SAMPLES) ym_samples_state sets the chip up again and
+;      Timer-B restarts. On the DMA path Timer-B is off: nothing to do.
+;   2. The ring (YM_RING_ADDR): words of a register (high byte) and its
+;      value (low byte), each written with one movep.w (the register to
+;      YM_SELECT, the value to YM_DATA), from UFW_YM_POS up to YM_RING_END.
+; Interrupts masked: Timer-B's handler expects register 8 latched, and it
+; is latched again at the end. Uses d0, d1, a1, a2 (scratch in .vbl_loop),
+; never a0 (Timer-B's cursor).
+userfw_ym:
+    move.w  sr, -(sp)
+    move.w  #$2700, sr
+    move.w  YM_MODE_ADDR, d0
+    cmp.w   UFW_YM_OWNED, d0
+    beq.s   .ym_ring
+    move.w  d0, UFW_YM_OWNED
+    tst.w   UFW_AUDIO_DMA
+    bne.s   .ym_ring                      ; the DMA path: Timer-B is off
+    tst.w   d0
+    beq.s   .ym_give_back
+    bclr    #0, MFP_IERA.w                ; the RP's registers: Timer-B off
+    bclr    #0, MFP_IMRA.w
+    bra.s   .ym_ring
+.ym_give_back:
+    bsr     ym_samples_state              ; the samples again: Timer-B on
+    bset    #0, MFP_IERA.w
+    bset    #0, MFP_IMRA.w
+.ym_ring:
+    lea     YM_RING_ADDR, a1
+    lea     YM_SELECT.w, a2
+    move.w  UFW_YM_POS, d0
+.ym_next:
+    move.w  0(a1, d0.w), d1
+    cmp.w   #YM_RING_END, d1
+    beq.s   .ym_done
+    movep.w d1, 0(a2)                     ; register, then its value
+    addq.w  #2, d0
+    and.w   #(YM_RING_SIZE - 1), d0
+    bra.s   .ym_next
+.ym_done:
+    move.w  d0, UFW_YM_POS
+    move.b  #YM_REG_CHA_VOL, YM_SELECT.w  ; register 8 latched for Timer-B
+    move.w  (sp)+, sr
+    rts
 
 ; -------------------------------------------------------------------
 ; userfw_timerb_audio -- Timer-B IRQ handler. Fires at the profile's rate

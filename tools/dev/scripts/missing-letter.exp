@@ -1,0 +1,29 @@
+# A letter whose index is not on the card and cannot be fetched (run with a
+# card without console/INDEX/Q.IDX, and --md-option wifi=off): faint on the
+# rail, "The list needs Wi-Fi", empty frames, the network's state under the
+# row. fetch-list.exp is the same letter fetched.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+# sixteen letters down from A: Q
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect q menu: DOWN at Q 0
+sleep 2
+shot q
+key down
+expect r menu: DOWN at R 1

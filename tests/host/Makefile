@@ -15,10 +15,12 @@ PYTHON ?= python3
 REPO := ../..
 BUILD := build
 
-CFLAGS := -std=c11 -g -O1 -Wall -Wextra -Werror -Wno-unknown-pragmas \
+# GNU C11, the firmware's own dialect (the Pico SDK's default): with -std=c11
+# glibc declares no POSIX extras, and network_parse.c uses strnlen().
+CFLAGS := -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-unknown-pragmas \
           -fsanitize=address,undefined -fno-omit-frame-pointer \
           -fno-sanitize-recover=undefined \
-          -I shim -I $(REPO)/rp/src/include
+          -I shim -I $(REPO)/rp/src/include -I $(REPO)/rp/src/settings
 LDFLAGS := -fsanitize=address,undefined -pthread
 
 C_TESTS := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))
@@ -47,6 +49,13 @@ $(BUILD)/%: %.c FORCE | $(BUILD)
 $(BUILD)/%-25fps: %.c FORCE | $(BUILD)
 	$(CC) $(CFLAGS) -DAPP_PROFILE=PROFILE_25FPS -o $@ $< \
 	  $(addprefix $(REPO)/,$(shell sed -n '1s|^// units: ||p' $<)) $(LDFLAGS)
+
+# The published layout written by tools/make_sample.py's writers, for the RP's
+# reader to read back (test_console_content.c).
+$(BUILD)/test_console_content: $(BUILD)/content_fixture/console/CATALOG.BIN
+$(BUILD)/content_fixture/console/CATALOG.BIN: content_fixture.py $(REPO)/tools/make_sample.py | $(BUILD)
+	rm -rf $(BUILD)/content_fixture
+	$(PYTHON) content_fixture.py $(BUILD)/content_fixture
 
 $(BUILD):
 	mkdir -p $@

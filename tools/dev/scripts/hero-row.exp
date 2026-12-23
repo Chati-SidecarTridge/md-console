@@ -1,0 +1,43 @@
+# md-console's menu over the sample (run with --sd build/sample --md-option
+# wifi=off, so the published lists do not replace the sample's): the hero and
+# the row of tiles for T, the focus moved with right and left.
+expect hello ST hello #1: machine
+video
+expect session menu: new ST session
+sleep 1
+# the menu starts at A; the sample's pictures are B's and T's: nineteen letters down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+key down
+expect t menu: DOWN at T 1
+sleep 2
+shot first
+key right
+expect right menu: RIGHT at T 2
+expect hero2 menu: hero
+sleep 1
+shot second
+key right
+expect right2 menu: RIGHT at T 3
+sleep 1
+shot third
+key left
+expect left menu: LEFT at T 2
+sleep 1
+shot back

@@ -82,6 +82,26 @@ if [ "$boot_size" -gt "$cartridge_max" ]; then
 fi
 echo "Cartridge code: $boot_size / $cartridge_max bytes"
 
+# The launch image (src/launch/) must end before the boot's question at
+# $81FC (launch.s's LAUNCH_ASK_ADDR), just below floppy.s's exchange area at
+# $8200 (its command token, shared variables and sector buffer).
+launch_bin="$working_folder/dist/LAUNCH.BIN"
+launch_max=33276
+if [ ! -f "$launch_bin" ]; then
+    echo "ERROR: $launch_bin not produced by stcmd make"
+    exit 4
+fi
+if [ "$(uname)" = "Darwin" ]; then
+    launch_size=$(stat -f %z "$launch_bin")
+else
+    launch_size=$(stat -c %s "$launch_bin")
+fi
+if [ "$launch_size" -gt "$launch_max" ]; then
+    echo "ERROR: the launch image is $launch_size bytes; limit is $launch_max"
+    exit 5
+fi
+echo "Launch image: $launch_size / $launch_max bytes"
+
 #filename_tos="./dist/SIDECART.TOS"
 
 # Copy the SIDECART.TOS file for testing purposes
@@ -132,3 +152,14 @@ echo "Copied $target_firmware to rp/src/include/$target_firmware"
 
 rm $target_firmware
 echo "Removed $target_firmware"
+
+# The launch image, as target_launch.h (no padding: the RP clears the window
+# before it copies the image).
+rm -f target_launch.h
+"$python_bin" firmware.py --input=dist/LAUNCH.BIN --output=target_launch.h --array_name=target_launch
+if [ ! -s target_launch.h ]; then
+    echo "ERROR: firmware.py did not produce target_launch.h"
+    exit 6
+fi
+mv target_launch.h ../../rp/src/include/target_launch.h
+echo "Moved target_launch.h to rp/src/include/target_launch.h"

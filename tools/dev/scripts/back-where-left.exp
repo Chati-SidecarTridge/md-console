@@ -1,0 +1,44 @@
+# The way back lands on the game played (run with --realtime on an empty card;
+# the published host): B's first two games have their disks fetched, B17
+# Flying Fortress first; B17 is played, the ST reset: the menu starts on the
+# '*' row, which holds only the game played: B17.
+expect hello ST hello #1: machine
+expect lists sync: the list of B updated
+sleep 2
+key down
+expect b menu: DOWN at B 1
+expect hero menu: hero B17 Flying Fortress
+key space
+expect open menu: FIRE at B 1, preview of B17
+expect here menu: disks of B17 Flying Fortress Microprose here
+key up
+expect back menu: UP in the preview, back at B 1
+key right
+expect baal menu: RIGHT at B 2
+expect baal-hero menu: hero .* \([0-9A-F]+\)$
+key space
+expect baal-open menu: FIRE at B 2, preview of
+expect baal-here menu: disks of .* here
+key up
+expect baal-back menu: UP in the preview, back at B 2
+key left
+expect b17-again menu: LEFT at B 1
+expect b17-hero menu: hero B17 Flying Fortress
+key space
+expect b17-open menu: FIRE at B 1, preview of B17
+sleep 1
+key space
+expect launch menu: launch screen for B17
+expect ready menu: disks ready to start
+key space
+expect start menu: START B17
+expect floppy launch: the floppy is ready
+expect asks launch: the floppy runs; the ST's next boot is the menu
+sleep 2
+reset warm
+expect back launch: the ST rebooted, back to the menu
+expect start-ready menu: letter \*, 1 games
+expect hero-played menu: hero B17 Flying Fortress
+expect hello2 ST hello #1: machine
+sleep 2
+shot back-where-left

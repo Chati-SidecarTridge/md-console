@@ -1,0 +1,223 @@
+// units: rp/src/console_content.c rp/src/crc32.c
+/* The RP's reader of the published layout (docs/content-layout.md) against
+ * tools/make_sample.py's writers: content_fixture.py writes a small layout
+ * into build/content_fixture with them (the Makefile runs it first), and
+ * this reads it back through console_content.c, unchanged, over the files
+ * (FatFs's calls stand in below). The values are content_fixture.py's. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "console_content.h"
+#include "crc32.h"
+#include "ff.h"
+#include "test.h"
+
+#define ROOT "build/content_fixture"
+
+/* FatFs over the host's files: a file is read whole when it is opened. */
+FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
+  char host[256];
+  snprintf(host, sizeof host, "%s%s", ROOT, path);
+  fp->host = NULL;
+  if (mode & FA_WRITE) {
+    fp->host = fopen(host, "wb");
+    fp->data = NULL;
+    return fp->host ? FR_OK : FR_NO_FILE;
+  }
+  FILE *f = fopen(host, "rb");
+  if (!f) return FR_NO_FILE;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  BYTE *data = malloc(n > 0 ? (size_t)n : 1u);
+  size_t got = fread(data, 1, (size_t)n, f);
+  fclose(f);
+  fp->data = data;
+  fp->size = (FSIZE_t)got;
+  fp->pos = 0;
+  return FR_OK;
+}
+FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+  UINT left = fp->size - fp->pos;
+  *br = btr < left ? btr : left;
+  memcpy(buff, fp->data + fp->pos, *br);
+  fp->pos += *br;
+  return FR_OK;
+}
+FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
+  fp->pos = ofs <= fp->size ? ofs : fp->size;
+  return FR_OK;
+}
+FRESULT f_close(FIL *fp) {
+  if (fp->host) fclose(fp->host);
+  fp->host = NULL;
+  free((void *)fp->data);
+  fp->data = NULL;
+  return FR_OK;
+}
+FRESULT f_unlink(const char *path) {
+  (void)path;
+  return FR_NO_FILE;
+}
+FRESULT f_write(FIL *fp, const void *buff, UINT btw, UINT *bw) {
+  *bw = (UINT)fwrite(buff, 1, btw, fp->host);
+  return *bw == btw ? FR_OK : FR_DISK_ERR;
+}
+FRESULT f_stat(const char *path, FILINFO *fno) {
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return FR_NO_FILE;
+  fno->fsize = f.size;
+  f_close(&f);
+  return FR_OK;
+}
+
+/* A whole file's CRC-32, as the RP checks a download. */
+static uint32_t file_crc(const char *rel, uint32_t *size) {
+  FIL f;
+  if (f_open(&f, rel, FA_READ) != FR_OK) return 0;
+  *size = f.size;
+  uint32_t c = crc32_update(0, f.data, f.size);
+  f_close(&f);
+  return c;
+}
+
+int main(void) {
+  console_content_init("/console");
+
+  /* The letter index: counts, the ids and flags in one pass, a record's
+   * every field. */
+  CHECK_EQ(console_index_count('B'), 2);
+  CHECK_EQ(console_index_count('A'), 0);
+  CHECK_EQ(console_index_count('Q'), 0);
+  uint32_t ids[4];
+  uint8_t flags[4];
+  CHECK_EQ(console_index_load('B', ids, flags, 4), 2);
+  CHECK_EQ(ids[0], 0x1CCEC09Eu);
+  CHECK_EQ(ids[1], 0xC19C3616u);
+  CHECK_EQ(flags[0], 1 | 2 | 8 | 64 | 128);
+  console_game_t g;
+  CHECK(console_index_record('B', 0, &g));
+  CHECK(strcmp(g.title, "B17 Flying Fortress") == 0);
+  CHECK(strcmp(g.publisher, "Microprose") == 0);
+  CHECK(strcmp(g.disk, "Automation 453") == 0);
+  CHECK_EQ(g.year, 1992);
+  CHECK_EQ(g.disks, 2);
+  CHECK_EQ(g.game_disk, 2);
+  CHECK_EQ(g.menu_id, 0x11223344u);
+  CHECK_EQ(g.verdict_st, CONSOLE_VERDICT_WORKS);
+  CHECK_EQ(g.verdict_ste, CONSOLE_VERDICT_PATCHED);
+  CHECK_EQ(g.min_ram, 2);
+  CHECK_EQ(g.menu_entry, 3);
+  CHECK_EQ(g.set_id, 0xA1B2C3D4u);
+  CHECK_EQ(g.crc[CONSOLE_CRC_PIC], 0x01020304u);
+  CHECK_EQ(g.crc[CONSOLE_CRC_PLY], 0u);
+  CHECK_EQ(g.crc[CONSOLE_CRC_TIL], 0x05060708u);
+  CHECK_EQ(g.crc[CONSOLE_CRC_TXT], 0x090A0B0Cu);
+  CHECK_EQ(g.crc[CONSOLE_CRC_MNU], 0x0D0E0F10u);
+  CHECK_EQ(g.set_crc, 0x0F1E2D3Cu);
+  CHECK(console_index_record('B', 1, &g));
+  CHECK(strcmp(g.title, "Baal") == 0);
+  CHECK_EQ(g.game_disk, 1); /* the default */
+  CHECK_EQ(g.verdict_st, CONSOLE_VERDICT_FAILS);
+  CHECK_EQ(g.verdict_ste, CONSOLE_VERDICT_WORKS);
+  CHECK_EQ(g.min_ram, 0);
+  CHECK_EQ(g.set_id, 0x0BADF00Du);
+  CHECK(!console_index_record('B', 2, &g)); /* past the end */
+
+  /* A tile from its page: game 0's (its id checked), not game 1's (it has
+   * none: zeros), not a game the page does not hold. */
+  static uint8_t colours[CONSOLE_TILE_BYTES], ghost[CONSOLE_GHOST_BYTES];
+  CHECK(console_tile_load('B', 0, 0x1CCEC09E, colours, ghost));
+  CHECK_EQ(colours[0], 0);
+  CHECK_EQ(colours[255], 255);
+  CHECK_EQ(colours[1279], 255);
+  CHECK_EQ(ghost[0], 0xA5);
+  CHECK_EQ(ghost[319], 0xA5);
+  CHECK(console_tile_load('B', 1, 0xC19C3616, colours, ghost));
+  CHECK_EQ(colours[0], 0);
+  CHECK(!console_tile_load('B', 0, 0xC19C3616, colours, ghost)); /* the wrong id */
+  CHECK(!console_tile_load('B', 2, 0x12345678, colours, ghost)); /* past the entries */
+  CHECK(!console_tile_load('B', 8, 0x12345678, colours, ghost)); /* no page 1 */
+
+  /* The catalogue: the serial, and each listing matches its file. */
+  console_catalog_t cat;
+  CHECK(console_catalog_read(&cat));
+  CHECK_EQ(cat.serial, 42u);
+  CHECK_EQ(cat.date, 1766140800u);
+  uint32_t serial = 0;
+  CHECK(console_catalog_serial(&serial));
+  CHECK_EQ(serial, 42u);
+  uint32_t size = 0;
+  CHECK_EQ(cat.letter[2].games, 2); /* '0', 'A', then 'B' */
+  CHECK_EQ(cat.letter[2].crc, file_crc("/console/INDEX/B.IDX", &size));
+  CHECK_EQ(cat.letter[2].size, size);
+  CHECK_EQ(size, 16u + 2u * 128u);
+  CHECK_EQ(cat.letter[0].games, 0);
+  CHECK_EQ(cat.letter[0].crc, file_crc("/console/INDEX/0.IDX", &size));
+  CHECK_EQ(cat.tunes.games, 2);
+  CHECK_EQ(cat.tunes.crc, file_crc("/console/MUSIC/TUNES.IDX", &size));
+  CHECK_EQ(cat.tunes.size, size);
+  uint8_t junk[384] = {0};
+  CHECK(!console_catalog_parse(junk, sizeof junk, &cat));
+  CHECK_EQ(console_catalog_version(junk, sizeof junk), 0u);
+  /* Another layout's catalogue is recognised, and refused. */
+  memcpy(junk, "MDCC", 4);
+  junk[4] = 6;
+  junk[6] = 27;
+  CHECK_EQ(console_catalog_version(junk, sizeof junk), 6u);
+  CHECK(!console_catalog_parse(junk, sizeof junk, &cat));
+
+  /* A description, wrapped for the 6x8 font on the server. */
+  char lines[CONSOLE_TEXT_LINES][CONSOLE_TEXT_LINE + 1];
+  CHECK_EQ(console_description_load(0x1CCEC09E, lines), 3);
+  CHECK(strcmp(lines[0], "A bomber's crew over occupied Europe: fly,") == 0);
+  CHECK(strcmp(lines[1], "navigate, aim and defend the B-17 through ten") == 0);
+  CHECK(strcmp(lines[2], "missions, each one longer.") == 0);
+  CHECK_EQ(console_description_load(0xC19C3616, lines), 0); /* none */
+  char steps[CONSOLE_STEP_LINES][CONSOLE_TEXT_LINE + 1];
+  CHECK_EQ(console_steps_load(0x1CCEC09E, steps), 2);
+  CHECK(strcmp(steps[0], "Open MENU_011.PRG on the desktop, press 1, then N,") == 0);
+  CHECK(strcmp(steps[1], "then Space, then fire.") == 0);
+  CHECK_EQ(console_steps_load(0xC19C3616, steps), 0);
+
+  /* A disk set: its disks in order, sizes, checksums, labels, writes. */
+  console_set_t set;
+  CHECK(console_set_load(0xA1B2C3D4, &set));
+  CHECK_EQ(set.disks, 2);
+  CHECK_EQ(set.disk[0].size, 819200u);
+  CHECK_EQ(set.disk[0].crc, 0x564FAEFCu);
+  CHECK(strcmp(set.disk[0].label, "Automation 453 A") == 0);
+  CHECK(!set.disk[0].writes);
+  CHECK_EQ(set.disk[1].size, 409600u);
+  CHECK_EQ(set.disk[1].crc, 0x903DDBCEu);
+  CHECK(set.disk[1].writes);
+  CHECK(!console_set_load(0x0BADF00D, &set)); /* not on the card */
+
+  /* A game's place in its letter; the ready list written and read back. */
+  CHECK_EQ(console_index_find('B', 0xC19C3616), 1);
+  CHECK_EQ(console_index_find('B', 0x12345678), -1);
+  CHECK_EQ(console_index_find('Q', 0xC19C3616), -1);
+  console_ready_t ready[3] = {{0x1CCEC09E, 'B'}, {0xC19C3616, 'B'}, {0xAABBCCDD, 'T'}};
+  CHECK(console_ready_save(ready, 3));
+  console_ready_t back[CONSOLE_READY_MAX];
+  CHECK_EQ(console_ready_load(back, CONSOLE_READY_MAX), 3);
+  CHECK_EQ(back[2].id, 0xAABBCCDDu);
+  CHECK_EQ(back[2].letter, 'T');
+  CHECK_EQ(console_ready_load(back, 2), 2); /* no more than asked */
+
+  /* The tunes' list. */
+  CHECK_EQ(console_tunes_count(), 2);
+  console_tune_entry_t t;
+  CHECK(console_tunes_entry(0, &t));
+  CHECK_EQ(t.number, 1);
+  CHECK_EQ(t.size, 80u + 42u);
+  CHECK_EQ(t.frames, 3u);
+  CHECK(strcmp(t.name, "Rollout tune 2") == 0);
+  CHECK(strcmp(t.author, "Jochen Hippel") == 0);
+  CHECK(console_tunes_entry(1, &t));
+  CHECK_EQ(t.number, 7);
+  CHECK(strcmp(t.author, "TAO of ACF") == 0);
+
+  TEST_END();
+}

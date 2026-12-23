@@ -1,0 +1,15 @@
+# Left Shift + Control + S while browsing plays the logo's intro again (run
+# --realtime --md-option wifi=off --sd build/sample, without MD_CONSOLE_INTRO:
+# no intro at the start, then the keys ask for one), and it hands back to the
+# menu when it ends.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+combo lshift control 0x1F
+expect intro menu: intro$
+sleep 1
+shot bouncing
+expect over menu: intro over$
+sleep 0.5
+key right
+expect browse menu: RIGHT at A

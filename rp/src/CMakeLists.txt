@@ -123,7 +123,27 @@ target_sources(${PROJECT_NAME} PRIVATE
         aconfig.c
         audio.c
         commemul.c
+        download.c
         emul.c
+        console_input.c
+        console_intro.c
+        blink.c
+        console_menu.c
+        console_launch.c
+        chandler.c
+        floppy.c
+        console_floppy.c
+        console_content.c
+        console_draw.c
+        crc32.c
+        console_cache.c
+        console_layout.c
+        console_net.c
+        console_sound.c
+        console_sync.c
+        console_search.c
+        console_ym.c
+        ym_ring.c
         fb.c
         fb_blit.c
         fb_blit_asm.S
@@ -133,23 +153,18 @@ target_sources(${PROJECT_NAME} PRIVATE
         gconfig.c
         ikbd.c
         ikbd_demux.c
+        network.c
+        network_parse.c
+        httpc/httpc.c
+        httphdr.c
         hw_config.c
         palette.c
-        demo_menu.c
-        demo_parallax.c
-        demo_3d.c
-        demo_sprites.c
-        demo_cojorotozoom.c
-        demo_input.c
-        demo_games.c
-        game_kit.c
-        game_arena.c
-        game_zap.c
         reset.c
         romemul.c
         sdcard.c
         select.c
         st_session.c
+        urlparse.c
         settings/settings.c)
 
 # Create map/bin/hex/uf2 files
@@ -159,12 +174,20 @@ pico_add_extra_outputs(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE
     ${LINK_LIBRARIES}        # External or additional libraries passed as variables
     hardware_flash           # Flash memory access
-    hardware_interp          # SIO interpolators (cojorotozoom texel addressing)
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico                # FATFS library
     pico_stdlib              # Core functionality
     pico_multicore          # Multicore support
+    pico_rand               # The tunes' random order
     settings                 # Custom settings library
+    pico_lwip_http           # lwIP's HTTP client, under httpc/
+    pico_cyw43_arch_lwip_poll  # Wi-Fi, lwIP polled from the main loop
 )
+
+# Downloads over HTTP only: httpc.c, download.c and lwipopts.h follow
+# APP_DOWNLOAD_HTTPS (md-microfirmware-template's switch). HTTPS would bring
+# mbedTLS, lwIP's larger window and pool and a bigger stack, about 40 KB of
+# heap at a handshake that stalls the frame: md-console leaves it out.
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_DOWNLOAD_HTTPS=0)
 
 
 # Link custom memmap with reserved memory for ROMs
@@ -300,10 +323,18 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     PICO_USE_STACK_GUARDS=1)
 
 
+# The Drives Emulator's floppy (floppy.c, chandler.c, and console_floppy.c,
+# which includes their headers) runs from flash: include/launch_in_flash.h.
+set_source_files_properties(floppy.c chandler.c console_floppy.c PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/include/launch_in_flash.h")
+
 # Remove unused data. The ELF keeps its symbol table: it never reaches the
 # .uf2 (byte-identical either way), and the SWD tools find the cartridge
 # window, the build ID and the counters by symbol.
 target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--gc-sections")
+# FatFs's sector reads and writes go through sdcard.c's counters
+# (sdcardTraffic), so fatfs-sdk stays untouched.
+target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=disk_read" "-Wl,--wrap=disk_write")
 
 # build_id.h and build_id.c (RELEASE_BUILD_ID and the release_build_id symbol,
 # the git commit) are regenerated on every build; see build_id.cmake. They are

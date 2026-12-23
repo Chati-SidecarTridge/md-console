@@ -1,9 +1,10 @@
-// units: rp/src/fb_chunked.c
+// units: rp/src/fb_chunked.c emu/fb_workers.c
 /* The framebuffer's chunk layout, end to end: what the app draws in the
  * chunky buffer is what the ST shows.
  *
  * fb_chunky_to_planar() transposes the chunky buffer to the ST's planes on
- * both cores (core 1 is a thread here) and publishes it to the cartridge
+ * both cores (core 1 is a thread here), in place, each half's planes over
+ * the start of its own half, and publishes them to the cartridge
  * framebuffer with the 48-byte chunks in reverse order, because the m68k's
  * blit stores each chunk with a predecrementing MOVEM: chunk k read from the
  * cartridge lands at CART_FB_CHUNK_COVERED - 48 (k + 1) in the screen page,
@@ -14,8 +15,8 @@
  * planes and compares every pixel with what was drawn.
  *
  * The two workers are Thumb assembly on the RP (fb_chunked_asm.S); here they
- * are the C they stand for: the ST's low-resolution planar format, and a
- * chunk-reversed copy. */
+ * are the C they stand for (emu/fb_workers.c, shared with the firmware's host
+ * build): the ST's low-resolution planar format, and a chunk-reversed copy. */
 #include <stdbool.h>
 #include <string.h>
 
@@ -26,32 +27,19 @@
 #define W FB_CHUNKED_W
 #define H FB_CHUNKED_H
 
-/* Pixels [src, src_end) to planar words at dst: per 16 pixels, one word per
- * plane (0..3), the leftmost pixel in bit 15. */
-void fb_c2p_half(uint16_t *dst, const uint8_t *src, const uint8_t *src_end) {
-  for (; src < src_end; src += 16, dst += 4) {
-    for (int plane = 0; plane < 4; plane++) {
-      uint16_t word = 0;
-      for (int i = 0; i < 16; i++) {
-        word |= (uint16_t)(((src[i] >> plane) & 1u) << (15 - i));
-      }
-      dst[plane] = word;
-    }
-  }
-}
-
-/* count 48-byte chunks to dst, in order, from src_last backwards. */
-void fb_chunk_reverse_copy48(uint8_t *dst, const uint8_t *src_last,
-                             uint32_t count) {
-  for (uint32_t k = 0; k < count; k++) {
-    memcpy(dst + 48u * k, src_last - 48u * k, 48u);
-  }
-}
-
 /* The cartridge framebuffer, as 16-bit words (the ST reads the RP's words
  * with their bytes swapped, which leaves their values as they are). */
 static uint16_t cart[CART_FRAMEBUFFER_SIZE / 2];
 static uint16_t screen[CART_FRAMEBUFFER_SIZE / 2];
+
+/* What was drawn: the conversion is in place, so the chunky buffer holds
+ * planes once the frame is published. */
+static uint8_t drawn[W * H];
+
+static void publish(void) {
+  memcpy(drawn, fb_chunked_buffer, sizeof(drawn));
+  fb_chunky_to_planar(cart);
+}
 
 /* FBDRV_INLINE: CART_FB_CHUNK_COUNT MOVEM pairs, each reading one chunk
  * forward and storing it below the previous one, then the tail in place. */
@@ -121,9 +109,9 @@ static uint8_t st_pixel(int x, int y) {
 static int shows_what_was_drawn(void) {
   for (int y = 0; y < H; y++) {
     for (int x = 0; x < W; x++) {
-      if (st_pixel(x, y) != (fb_chunked_buffer[y * W + x] & 0x0Fu)) {
+      if (st_pixel(x, y) != (drawn[y * W + x] & 0x0Fu)) {
         fprintf(stderr, "pixel (%d, %d): ST shows %u, drawn %u\n", x, y,
-                st_pixel(x, y), fb_chunked_buffer[y * W + x] & 0x0Fu);
+                st_pixel(x, y), drawn[y * W + x] & 0x0Fu);
         return 0;
       }
     }
@@ -167,7 +155,7 @@ int main(void) {
       fb_chunked_buffer[y * W + x] = (uint8_t)((x * 7 + y * 3) & 0x0F);
     }
   }
-  fb_chunky_to_planar(cart);
+  publish();
   CHECK(every_copy_shows_what_was_drawn());
 
   fb_chunked_clear(0);
@@ -176,13 +164,29 @@ int main(void) {
   fb_chunked_buffer[(H - 1) * W] = 3;
   fb_chunked_buffer[H * W - 1] = 4;
   for (int x = 0; x < W; x++) fb_chunked_buffer[(H - 1) * W + x] = (uint8_t)(x & 15);
-  fb_chunky_to_planar(cart);
+  publish();
   CHECK(every_copy_shows_what_was_drawn());
 
   /* The high nibble of a chunky byte is not a colour: the ST sees only the
    * palette index in the low nibble. */
   for (int i = 0; i < W * H; i++) fb_chunked_buffer[i] = (uint8_t)(0xA0 | (i % 11));
-  fb_chunky_to_planar(cart);
+  publish();
+  CHECK(every_copy_shows_what_was_drawn());
+
+  /* Every pixel its own value: in place, a block read after the worker
+   * stored over it would show here. And a second frame drawn over the
+   * planes of the first comes out whole. */
+  uint32_t seed = 12345u;
+  for (int i = 0; i < W * H; i++) {
+    seed = seed * 1103515245u + 12345u;
+    fb_chunked_buffer[i] = (uint8_t)(seed >> 16);
+  }
+  publish();
+  CHECK(every_copy_shows_what_was_drawn());
+  for (int y = 0; y < H; y++) {
+    for (int x = 0; x < W; x++) fb_chunked_buffer[y * W + x] = (uint8_t)((x ^ y) & 15);
+  }
+  publish();
   CHECK(every_copy_shows_what_was_drawn());
 
   TEST_END();

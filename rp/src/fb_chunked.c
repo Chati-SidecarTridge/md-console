@@ -16,9 +16,15 @@
  * each frame's dispatch. `fb_chunked_init()` launches it once at
  * boot via the pico-sdk's `multicore_launch_core1`.
  *
- * Output staging: both cores write their natural row-major planar
- * output into `fb_planar_scratch` in RP RAM. Once both halves are
- * complete, fb_chunky_to_planar copies the planar bytes into the
+ * In place: each core writes its half's planar output (half the size of
+ * its chunky input) from the start of that half of `fb_chunked_buffer`,
+ * the top rows' at offset 0 and the bottom rows' at FB_C2P_HALF_SRC_BYTES:
+ * the worker stores a block's 8 bytes after reading its 16, and its output
+ * runs at half its input's pace, so it never overwrites a pixel not yet
+ * read, and each core stays inside its own half. The chunky buffer then
+ * holds the frame as planes (no 32 KB scratch) until the next frame is
+ * drawn: every frame is drawn whole. Once both halves are complete,
+ * fb_planar_publish copies the planar bytes into the
  * caller's `planar` (the cart framebuffer at $FA8300) with the
  * 48-byte m68k MOVEM chunks pre-reversed -- the m68k FBDRV_INLINE
  * macro uses `movem.l list, -(a5)` predec stores, which land each
@@ -45,7 +51,14 @@
  * (real SDK calls with barriers), so -O3 is safe. */
 #pragma GCC optimize("O3")
 
+/* 4-byte aligned on the RP. The host's compiler takes any large global
+ * array as 16-byte aligned (the x86-64 ABI) and copies rows into it with
+ * aligned vector stores, so EmuMD's build aligns it to 16. */
+#ifdef EMUMD
+uint8_t fb_chunked_buffer[FB_CHUNKED_SIZE] __attribute__((aligned(16)));
+#else
 uint8_t fb_chunked_buffer[FB_CHUNKED_SIZE] __attribute__((aligned(4)));
+#endif
 
 /* Asm worker (fb_chunked_asm.S). Processes pixels in [src, src_end)
  * into the planar layout starting at dst. */
@@ -54,14 +67,15 @@ extern void fb_c2p_half(uint16_t *dst,
                         const uint8_t *src_end);
 
 #define FB_C2P_HALF_SRC_BYTES (FB_CHUNKED_SIZE / 2)       /* 32000 */
-#define FB_C2P_HALF_DST_WORDS (FB_C2P_HALF_SRC_BYTES / 4) /* 8000 uint16_t */
 
-/* Planar scratch buffer: c2p outputs natural row-major planar bytes
- * here; fb_chunky_to_planar then copies them to the caller's `planar`
- * (the cart FB at $FA8300) with the m68k MOVEM chunks pre-reversed.
- * 32 KB on the RP's 128 KB SRAM, 4-byte aligned for uint32 stores. */
-static uint16_t fb_planar_scratch[CART_FRAMEBUFFER_SIZE / sizeof(uint16_t)]
-    __attribute__((aligned(4)));
+/* The planar frame after fb_transpose, in place: planar bytes [0, 16000)
+ * (the top rows) from the chunky buffer's start, [16000, 32000) (the
+ * bottom rows) from its middle. */
+#define FB_PLANAR_HALF (CART_FRAMEBUFFER_SIZE / 2u) /* 16000 */
+#define FB_PLANAR_TOP (fb_chunked_buffer)
+#define FB_PLANAR_BOTTOM (fb_chunked_buffer + FB_C2P_HALF_SRC_BYTES)
+_Static_assert(FB_C2P_HALF_SRC_BYTES / 2u == FB_PLANAR_HALF,
+               "a half's planes are half its chunky bytes");
 
 /* Generic Core 1 worker loop (dual-core). Pops a job function
  * pointer + arg off the FIFO, runs it, signals completion. Both the c2p
@@ -75,26 +89,49 @@ static uint16_t fb_planar_scratch[CART_FRAMEBUFFER_SIZE / sizeof(uint16_t)]
  * SELECT press erases the global settings -- as long as no job is
  * running. Jobs are always joined (fb_core1_wait) before the main loop
  * goes on, so Core 1 is parked whenever the main loop runs. */
+#ifdef EMUMD
+/* The firmware built for the host (EmuMD, emu/): a host's pointers do not fit
+ * the 32-bit FIFO, so the job waits in a slot and the FIFO only signals; and
+ * its SDK has no inline FIFO calls. */
+static fb_core1_job_t fb_core1_slot_job;
+static void *fb_core1_slot_arg;
+#define multicore_fifo_pop_blocking_inline multicore_fifo_pop_blocking
+#define multicore_fifo_push_blocking_inline multicore_fifo_push_blocking
+#endif
+
 static void __not_in_flash_func(fb_core1_loop)(void) {
   for (;;) {
+#ifdef EMUMD
+    (void)multicore_fifo_pop_blocking_inline();
+    fb_core1_job_t job = fb_core1_slot_job;
+    void *arg = fb_core1_slot_arg;
+#else
     fb_core1_job_t job =
         (fb_core1_job_t)(uintptr_t)multicore_fifo_pop_blocking_inline();
     void *arg = (void *)(uintptr_t)multicore_fifo_pop_blocking_inline();
+#endif
     job(arg);
     multicore_fifo_push_blocking_inline(0); /* done */
   }
 }
 
 void __not_in_flash_func(fb_core1_dispatch)(fb_core1_job_t job, void *arg) {
+#ifdef EMUMD
+  fb_core1_slot_job = job;
+  fb_core1_slot_arg = arg;
+  multicore_fifo_push_blocking(0);
+#else
   multicore_fifo_push_blocking((uint32_t)(uintptr_t)job);
   multicore_fifo_push_blocking((uint32_t)(uintptr_t)arg);
+#endif
 }
 
 void __not_in_flash_func(fb_core1_wait)(void) {
   (void)multicore_fifo_pop_blocking(); /* wait for done */
 }
 
-/* c2p bottom-half job: arg is the bottom-half planar dst pointer. */
+/* c2p bottom-half job: arg is the bottom-half planar dst pointer (the
+ * bottom half's own start: in place). */
 static void __not_in_flash_func(fb_c2p_bottom_job)(void *arg) {
   fb_c2p_half((uint16_t *)arg,
               fb_chunked_buffer + FB_C2P_HALF_SRC_BYTES,
@@ -113,13 +150,12 @@ void fb_chunked_clear(uint8_t color) {
 }
 
 void __not_in_flash_func(fb_transpose)(void) {
-  /* Dispatch bottom half to Core 1. Both cores write into the
-   * scratch buffer (natural row-major layout). */
-  fb_core1_dispatch(fb_c2p_bottom_job,
-                    fb_planar_scratch + FB_C2P_HALF_DST_WORDS);
+  /* Dispatch bottom half to Core 1. Each core writes its half's planes
+   * in place, from the start of its half (natural row-major layout). */
+  fb_core1_dispatch(fb_c2p_bottom_job, FB_PLANAR_BOTTOM);
 
   /* Top half: Core 0 runs the worker directly, in parallel with Core 1. */
-  fb_c2p_half(fb_planar_scratch,
+  fb_c2p_half((uint16_t *)FB_PLANAR_TOP,
               fb_chunked_buffer,
               fb_chunked_buffer + FB_C2P_HALF_SRC_BYTES);
 
@@ -133,35 +169,57 @@ void __not_in_flash_func(fb_transpose)(void) {
 /* Thumb asm (fb_chunked_asm.S): the chunk-reversed copy via ldmia/stmia.
  * Replaces a per-chunk memcpy() loop -- GCC at -O3 can't prove the
  * uint8_t* pointers are word-aligned and emitted a `bl memcpy` per chunk
- * (666/frame); the cart FB + scratch are in fact 4-byte aligned. */
+ * (666/frame); the cart FB and both halves of the planes are in fact
+ * 4-byte aligned. */
 extern void fb_chunk_reverse_copy48(uint8_t *dst, const uint8_t *src_last,
                                     uint32_t count);
 _Static_assert(CART_FB_CHUNK_BYTES == 48,
                "fb_chunk_reverse_copy48 hard-codes 48-byte (12-word) chunks");
 
+/* Where the planes split: planar chunk FB_SPLIT_CHUNK has its first
+ * FB_SPLIT_TOP bytes at the end of the top half and the rest at the start of
+ * the bottom half; the chunks after it lie wholly in the bottom half, the
+ * ones before it in the top half, and so does the tail. */
+#define FB_SPLIT_CHUNK (FB_PLANAR_HALF / CART_FB_CHUNK_BYTES)                  /* 333 */
+#define FB_SPLIT_TOP (FB_PLANAR_HALF - FB_SPLIT_CHUNK * CART_FB_CHUNK_BYTES) /* 16 */
+_Static_assert(FB_SPLIT_TOP > 0 && FB_SPLIT_TOP % 4u == 0,
+               "one chunk straddles the halves, at a word boundary");
+_Static_assert(CART_FB_CHUNK_COVERED >= FB_PLANAR_HALF,
+               "the tail lies in the bottom half");
+
 void __not_in_flash_func(fb_planar_publish)(uint16_t *planar) {
-  /* Chunk-reversed publish from scratch -> cart FB. cart-FB chunk K
-   * is filled with scratch chunk (last-1-k), so the m68k's predec
+  /* Chunk-reversed publish of the planes -> cart FB. cart-FB chunk K
+   * is filled with planar chunk (last-1-k), so the m68k's predec
    * MOVEM blit lands each chunk at its natural image position. This is
    * the ONLY cart-FB write -- it must run in the m68k's post-blit slack
    * (gated by fb_publish's VBL wait), and it's fast so it fits. The slow
-   * transpose above runs unsynchronized (RP scratch RAM) and overlaps
-   * the m68k blit. */
-  const uint8_t *scratch_bytes = (const uint8_t *)fb_planar_scratch;
+   * transpose above runs unsynchronized (in the RP's RAM) and overlaps
+   * the m68k blit. The planes are in two halves (in place), so the
+   * reversed walk runs through the bottom half's chunks, the one that
+   * straddles both halves, then the top half's. */
   uint8_t *cart_bytes = (uint8_t *)planar;
+  const uint32_t chunk = CART_FB_CHUNK_BYTES;
+  const uint32_t bottom_chunks = CART_FB_CHUNK_COUNT - 1u - FB_SPLIT_CHUNK;
 
-  /* src_last points at the final scratch chunk; the asm walks it back one
-   * chunk per iteration, copying each 48-byte chunk forward. */
+  /* src_last points at the run's first chunk to copy; the asm walks it
+   * back one chunk per iteration, copying each 48-byte chunk forward. */
   fb_chunk_reverse_copy48(cart_bytes,
-                          scratch_bytes + (CART_FB_CHUNK_COUNT - 1u) *
-                                              (uint32_t)CART_FB_CHUNK_BYTES,
-                          CART_FB_CHUNK_COUNT);
+                          FB_PLANAR_BOTTOM + (CART_FB_CHUNK_COUNT - 1u) * chunk -
+                              FB_PLANAR_HALF,
+                          bottom_chunks);
+  cart_bytes += bottom_chunks * chunk;
+  memcpy(cart_bytes, FB_PLANAR_TOP + FB_SPLIT_CHUNK * chunk, FB_SPLIT_TOP);
+  memcpy(cart_bytes + FB_SPLIT_TOP, FB_PLANAR_BOTTOM, chunk - FB_SPLIT_TOP);
+  cart_bytes += chunk;
+  fb_chunk_reverse_copy48(cart_bytes,
+                          FB_PLANAR_TOP + (FB_SPLIT_CHUNK - 1u) * chunk,
+                          FB_SPLIT_CHUNK);
 
   /* Tail: the final CART_FB_CHUNK_TAIL bytes (bottom-right pixels)
    * don't fit a MOVEM chunk; the m68k copies them with a d16(a5) MOVEM
-   * in NATURAL order, so copy them straight from scratch. */
-  memcpy(cart_bytes + CART_FB_CHUNK_COVERED,
-         scratch_bytes + CART_FB_CHUNK_COVERED,
+   * in NATURAL order, so copy them straight from the planes. */
+  memcpy((uint8_t *)planar + CART_FB_CHUNK_COVERED,
+         FB_PLANAR_BOTTOM + CART_FB_CHUNK_COVERED - FB_PLANAR_HALF,
          CART_FB_CHUNK_TAIL);
 }
 

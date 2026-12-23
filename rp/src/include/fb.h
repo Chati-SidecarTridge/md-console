@@ -73,13 +73,13 @@ void fb_render_frame(void);
 /** @brief Publish the current chunked buffer to the cart framebuffer,
  *         synchronized to the Atari's 50 Hz VBL, tear-free.
  *
- *         Three steps: (1) transpose chunked -> planar SCRATCH (RP RAM,
+ *         Three steps: (1) transpose chunked -> planar in place (RP RAM,
  *         the slow ~1 ms part) -- this overlaps the m68k's blit of the
  *         previous frame since it doesn't touch the cart FB; (2) BLOCK
  *         until the m68k acks it finished that blit (a cart-bus read at
  *         $FB8400 captured by commemul) so the cart FB is free; (3) do
- *         the fast ~120 us chunk-reversed copy scratch -> cart FB and
- *         bump FB_FRAME_COUNTER.
+ *         the fast ~120 us chunk-reversed copy of the planes -> cart FB
+ *         and bump FB_FRAME_COUNTER.
  *
  *         Because only the short copy in step 3 writes the cart FB, and
  *         it runs in the m68k's post-blit slack, the RP never writes
@@ -87,7 +87,9 @@ void fb_render_frame(void);
  *         ~60 ms timeout (safety net for "m68k not running", e.g. at
  *         boot) keeps the RP from hanging. Drawing into
  *         `fb_chunked_buffer` (RP RAM) is unsynchronized; call this
- *         once per frame after drawing. */
+ *         once per frame after drawing. The conversion is in place: the
+ *         buffer holds the frame's planes afterwards, not its pixels, so
+ *         draw every frame whole before publishing it. */
 void fb_publish(void);
 
 /** @brief Drain the ROM3 commemul ring once, routing each captured
@@ -97,6 +99,12 @@ void fb_publish(void);
  *         waiting for the VBL ack, so IKBD/ESC stay responsive during
  *         the wait. */
 void fb_pump_rom3(void);
+
+/** @brief A function fb_publish() calls over and over while it waits for
+ *         the ST's acknowledgement, besides draining the ROM3 ring: work
+ *         that must not wait for the next frame (the network's). It must be
+ *         short and never touch the card. NULL, the default, for none. */
+void fb_set_wait_hook(void (*hook)(void));
 
 /** @brief Who copies each frame to the ST's screen, from its next VBL on:
  *         CART_BLIT_MODE_AUTO (the default: the blitter when the sound goes
@@ -115,6 +123,12 @@ void fb_set_copy_mode(uint8_t mode, uint8_t piece);
  *         memcpy). Updated every fb_publish(); stale-by-one is fine
  *         for an on-screen timing readout. */
 uint32_t fb_last_convert_us(void);
+
+/* The last fb_publish(): when it saw the ST's acknowledgement of the frame
+ * before (time_us_32()), and how long it waited for it. A wait of about
+ * nothing means that frame was late; otherwise the next acknowledgement
+ * comes one frame after this one, the time the app has for its next pass. */
+void fb_publish_timing(uint32_t *ack_us, uint32_t *waited_us);
 
 #ifdef __cplusplus
 }

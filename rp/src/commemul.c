@@ -31,8 +31,10 @@
 // the transfer count runs out and capture stops.
 #define COMM_DMA_REARM_THRESHOLD (0x80000000u)
 
+// Aligned to its size for the DMA's ring wrap, in its own section first in
+// RAM (memmap_rp.ld), so the alignment costs no padding.
 static uint16_t commRing[COMM_RING_WORDS]
-    __attribute__((aligned(COMM_RING_SIZE_BYTES)));
+    __attribute__((section(".comm_ring"), aligned(COMM_RING_SIZE_BYTES)));
 static uint32_t commReadIdx = 0;
 static int commDmaChannel = -1;
 static int commSm = -1;

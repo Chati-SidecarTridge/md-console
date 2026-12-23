@@ -18,16 +18,23 @@
 #include "emul.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "aconfig.h"
 #include "audio.h"
 #include "commemul.h"
 #include "debug.h"
-#include "demo.h"
+#include "console_content.h"
+#include "console_launch.h"
+#include "console_menu.h"
+#include "console_net.h"
+#include "console_sync.h"
+#include "console_sound.h"
 #include "devhooks.h"
 #include "fb.h"
 #include "ff.h"
+#include "hardware/watchdog.h"
 #include "ikbd.h"
 #include "memfunc.h"
 #include "palette.h"
@@ -46,7 +53,25 @@
  * worth copying. Apps that need a fixed cadence can add their own
  * sleep_ms / sleep_until call here. */
 
+/* SELECT in the menu restarts the RP: no file is left open on the card. */
+static void select_restart(void) {
+  console_menu_close_files();
+  reset_device();
+}
+
+static void select_factory_reset(void) {
+  console_menu_close_files();
+  reset_deviceAndEraseFlash();
+}
+
 void emul_start() {
+  console_launch_t launch;
+  if (console_launch_take(&launch)) {
+    DPRINTF("launch: game %08lX of %c, disk set %08lX\n",
+            (unsigned long)launch.game_id, launch.letter,
+            (unsigned long)launch.set_id);
+    console_launch_run(&launch); /* the game's floppy, not the menu */
+  }
   // RP2040 RAM is undefined at power-on; firmware.py only emits the
   // bytes up to the last non-zero in BOOT.BIN (padded to 64 KB), so
   // without an explicit erase the framebuffer region at $FA8300+ would
@@ -131,8 +156,9 @@ void emul_start() {
   static FATFS fsys;
   SettingsConfigEntry *folder =
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-  const char *folderName = folder ? folder->value : "/test";
-  if (sdcard_initFilesystem(&fsys, folderName) != SDCARD_INIT_OK) {
+  const char *folderName = folder ? folder->value : "/console"; /* the default, as a launch */
+  bool card = sdcard_initFilesystem(&fsys, folderName) == SDCARD_INIT_OK;
+  if (!card) {
     DPRINTF("SD card unavailable. Continuing without SD.\n");
   }
 
@@ -141,49 +167,77 @@ void emul_start() {
   // press restarts the RP, a press held 10 s is a factory reset (the global
   // settings are erased and Booster then clears every app's settings).
   // select_poll() in the main loop runs them; it never blocks.
-  select_setResetCallback(reset_device);
-  select_setLongResetCallback(reset_deviceAndEraseFlash);
+  select_setResetCallback(select_restart);
+  select_setLongResetCallback(select_factory_reset);
 
-  // Bring up the demo dispatcher. demo_dispatcher_init takes
-  // ownership of the ESC key from ikbd.c (ESC now means "back to
-  // menu" inside a demo and "exit to GEM" only when the menu is on
-  // screen) and starts the menu's music (demo_menu_music(): DEMO.YMS
-  // from the SD card, else the built-in jingle; apps play their own with
-  // audio_play_yms_file(), audio_play_loop(), audio_set_pcm_callback()).
-  // The first dispatcher render paints the boot menu over whatever
-  // fb_init left in the framebuffer.
-  demo_dispatcher_init();
-  // Debug builds: host commands over SWD (devhooks.h, tools/dev/swd.py).
-  devhooks_setAppHandler(demo_dispatcher_devhook);
+  // md-console's menu: the input mode (the keyboard and both joystick
+  // ports) and its first state. ESC still leaves to GEM (ikbd.c).
+  console_content_init(folderName);
+  // The network before the sound: bringing the Wi-Fi chip up loads its
+  // firmware, which blocks for a moment, before the tune's queue starts.
+  console_net_init();
+  console_sync_init(card); /* the cache's recency file and margin */
+  console_sound_init();
+  console_menu_init(card);
+  /* The logo's intro at power-on only: not on the way back from a game or
+   * after SELECT, which restart the RP through the watchdog. EmuMD's scripts
+   * press keys as soon as the ST says hello: there only when asked. */
+#ifdef EMUMD
+  if (getenv("MD_CONSOLE_INTRO") != NULL) console_menu_intro();
+#else
+  if (!watchdog_caused_reboot()) console_menu_intro();
+#endif
 
   // Main loop:
   //   1. Drain the ROM3 commemul ring; ikbd_consume_rom3_sample keeps the
   //      IKBD samples (every byte the m68k ACIA interrupt forwarded, the
   //      ST's byte counts, overruns and input mode reports) in order.
   //   2. Decode them: keys, mouse and joysticks (ikbd_pump).
-  //   3. Forward decoded key events to the dispatcher (which routes
-  //      to the menu or the active demo).
-  //   4. Re-render the cart framebuffer via the dispatcher (menu UI
-  //      or active demo's render_frame). The m68k VBL loop in
-  //      userfw.s blits this into an ST screen page once per VBL.
+  //   3. The menu: its controls, its frame, published to the cart
+  //      framebuffer, which the m68k VBL loop in userfw.s blits into an ST
+  //      screen page once per VBL.
   DPRINTF("Entering main loop\n");
   while (true) {
+    if (consoleQuiet) { /* the probe is about to stop or restart the RP */
+      if (!consoleQuietAck) {
+        console_net_stop(); /* a download stopped, its file closed */
+        consoleQuietAck = 1;
+        DPRINTF("quiet: the card is left alone for the probe\n");
+      }
+      fb_pump_rom3();
+      continue;
+    }
+    uint32_t t0 = time_us_32();
     fb_pump_rom3();  /* drains ROM3 ring -> IKBD demux + VBL frame-sync */
-    devhooks_poll(); /* debug builds: keys and commands from the host */
+    devhooks_poll(); /* debug builds: keys from the host */
     ikbd_pump();
     select_poll();
 
     /* The ST rebooted: start its session over (see st_session.h). */
     if (st_session_consume_boot()) {
-      demo_dispatcher_restart();
+      console_menu_restart();
     }
 
-    ikbd_key_event_t k;
-    while (ikbd_pop_key(&k)) {
-      demo_dispatcher_handle_key(&k);
-    }
-
-    demo_dispatcher_render_frame();
+    uint32_t t1 = time_us_32();
+    console_menu_frame();
+    uint32_t t2 = time_us_32();
+    console_net_poll(); /* lwIP, the Wi-Fi join, a download's next piece */
+    uint32_t t3 = time_us_32();
+    console_sound_poll();
     audio_render_frame();
+    uint32_t t4 = time_us_32();
+    /* Where the loop's time goes (consoleFrameTimes, swd.py frames). */
+    uint32_t ack_us, waited_us;
+    fb_publish_timing(&ack_us, &waited_us);
+    console_net_frame_work((t2 - t1) - waited_us + (t4 - t3));
+    consoleFrameTimes.menuUs += t2 - t1;
+    consoleFrameTimes.netUs += t3 - t2;
+    consoleFrameTimes.soundUs += t4 - t3;
+    uint32_t pass = t4 - t0;
+    consoleFrameTimes.loopUs += pass;
+    if (pass > consoleFrameTimes.longestUs) consoleFrameTimes.longestUs = pass;
+    static const uint32_t k_slow_us[5] = {20000, 40000, 60000, 100000, 200000};
+    for (int i = 0; i < 5 && pass > k_slow_us[i]; i++) consoleFrameTimes.slow[i]++;
+    consoleFrameTimes.passes++;
   }
 }

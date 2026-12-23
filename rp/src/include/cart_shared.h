@@ -186,6 +186,40 @@
 #define CART_APP_FREE_OFFSET                                                  \
   (CART_BOOT_MESSAGE_OFFSET + CART_BOOT_MESSAGE_SIZE)
 
+/* The sound chip's register writes the RP sends the ST (the menu's music
+ * and sounds, ym_ring.h): a ring of words at the start of APP_FREE, the
+ * register in the high byte and its value in the low one, followed by
+ * CART_YM_RING_END; the ST writes them to its YM2149 every VBL from where it
+ * stopped the VBL before. Who owns the chip: a word in slot 9 of
+ * SHARED_VARIABLES, CART_YM_MODE_SAMPLES (0, what the window's erase
+ * leaves: the template's sampled sound, Timer-B on the YM path) or
+ * CART_YM_MODE_REGISTERS (the ring; on the YM path the ST stops Timer-B). */
+#define CART_YM_RING_OFFSET           CART_APP_FREE_OFFSET   /* $5180 */
+#define CART_YM_RING_SIZE             512    /* bytes, a power of two */
+#define CART_YM_RING_END              0xFFFFu
+#define CART_YM_MODE_OFFSET                                                   \
+  (CART_SHARED_VARIABLES_OFFSET + (9 * 4))       /* $4034 */
+#define CART_YM_MODE_SAMPLES          0u
+#define CART_YM_MODE_REGISTERS        1u
+
+/* RP-only memory in APP_FREE, after the ring: the ST never reads it. The
+ * tune's frames waiting for the VBLs that play them (console_sound.c), the
+ * ids and flags of the letter in view (console_menu.c), and the order games
+ * were seen in (console_sync.c, the cache's recency table). */
+#define CART_TUNE_QUEUE_OFFSET                                                \
+  (CART_YM_RING_OFFSET + CART_YM_RING_SIZE)      /* $5380 */
+#define CART_TUNE_QUEUE_SIZE          (64 * 14)  /* 64 frames of 14 registers */
+#define CART_LETTER_IDS_OFFSET                                                \
+  (CART_TUNE_QUEUE_OFFSET + CART_TUNE_QUEUE_SIZE) /* $5700 */
+#define CART_LETTER_GAMES_MAX         512        /* S, the largest, holds 347 */
+#define CART_LETTER_FLAGS_OFFSET                                              \
+  (CART_LETTER_IDS_OFFSET + 4 * CART_LETTER_GAMES_MAX) /* $5F00 */
+#define CART_RECENCY_OFFSET                                                   \
+  (CART_LETTER_FLAGS_OFFSET + CART_LETTER_GAMES_MAX)   /* $6100 */
+#define CART_RECENCY_SIZE             3600       /* console_recency_t */
+#define CART_APP_SCRATCH_END                                                  \
+  (CART_RECENCY_OFFSET + CART_RECENCY_SIZE)            /* $6F10 */
+
 /* Framebuffer sized for low-res 4 bpp (320 x 200 = 32000 bytes). Sits
  * flush against the top of the 64 KB region: end = $FB0000 exactly,
  * start = $FB0000 - 32000 = $FA8300. APP_FREE's upper bound is
@@ -248,7 +282,7 @@
  * Cost / benefit:
  *   - m68k saves ~4 cyc/iter * 571 iters = ~2284 cyc / VBL (~285 us)
  *   - m68k boot adds one `lea (FB_CHUNK_COVERED)(a5), a5` per VBL (~12 cyc)
- *   - RP adds ~120 us / frame for the scratch->cart-FB reverse memcpy
+ *   - RP adds ~120 us / frame for the planes->cart-FB reverse memcpy
  *   - Net: ~285 us VBL slack reclaimed on the m68k side
  */
 #define CART_FB_CHUNK_BYTES           48   /* size of one m68k MOVEM-burst group (12 longwords; A0 and A7 omitted -- A0 is the dedicated Timer-B audio pointer, A7 is the SP) */
@@ -287,7 +321,9 @@
  *   $FB8Fxx  low byte (fb.c)
  *   $FB8Dxx  VBL: the DMA sound chip plays byte xx * CART_AUDIO_DMA_POS_UNIT
  *            of its ring (audio.c)
- *   $FB8Exx  the ST's features (CART_ST_FEATURE_*), after the hello */
+ *   $FB8Exx  the ST's features (CART_ST_FEATURE_*), after the hello
+ *   $FB90xx  TOS's country (the ROM header's os_conf >> 1); sent just before
+ *            the hello (st_session.h) */
 #define CART_ROM3_WINDOW_MASK        0xFF00u
 #define CART_ROM3_IKBD_COUNT_WINDOW  0x8300u
 #define CART_ROM3_BLIT_DONE_WINDOW   0x8400u
@@ -302,6 +338,7 @@
 #define CART_ROM3_STUDY_LO_WINDOW    0x8F00u
 #define CART_ROM3_DMA_POS_WINDOW     0x8D00u
 #define CART_ROM3_ST_FEATURES_WINDOW 0x8E00u
+#define CART_ROM3_COUNTRY_WINDOW     0x9000u
 #define CART_ST_FEATURE_BLITTER      0x01u
 
 /* The cart bus byte-swaps WITHIN each 16-bit word: RP stores LE,

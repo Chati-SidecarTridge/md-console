@@ -2,7 +2,13 @@
 # Build the RP firmware out of tree, flash it, and confirm the RP runs it.
 #
 #   tools/dev/flash.sh <release|debug> [--src DIR] [--build-only] [--probe]
-#                      [--timeout S]
+#                      [--reset-st] [--timeout S]
+#
+# --reset-st (with the Debug Probe): once the build is done, asks the ST for a
+# cold reset through the running image's sentinel, flashes at once (the ST
+# waits a couple of seconds before it resets), and checks that the ST says
+# hello to the new image. Without it the ST keeps running across the flash,
+# whose stopped bus it does not survive cleanly: reset it by hand.
 #
 # Builds into tools/dev/builds/<type> (incremental; never touches rp/build-* or
 # the submodules) with the settings of the pico_w-<type> preset in
@@ -25,7 +31,7 @@ trap 'echo "ERROR: ${BASH_SOURCE[0]}: failed at line ${LINENO}" >&2' ERR
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 TYPE="${1:-}"
 case "$TYPE" in
@@ -37,12 +43,14 @@ shift
 SRC="$REPO/rp/src"
 BUILD_ONLY=0
 USE_PROBE=0
+RESET_ST=0
 TIMEOUT=30
 while [ $# -gt 0 ]; do
   case "$1" in
     --src) SRC="$(cd "$2" && pwd)"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;
     --probe) USE_PROBE=1; shift ;;
+    --reset-st) RESET_ST=1; USE_PROBE=1; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
     *) usage ;;
   esac
@@ -117,9 +125,17 @@ arm-none-eabi-size "$OUT/rp.elf" | tail -1
 echo "Built $TYPE $BUILD_ID: $OUT/rp.uf2"
 [ "$BUILD_ONLY" = 1 ] && exit 0
 
+if [ "$RESET_ST" = 1 ]; then
+  # The running image's ELF, or else the new one: the cartridge window sits
+  # where memmap_rp.ld puts it in every build.
+  python3 "$HERE/swd.py" st-reset 2>/dev/null \
+    || python3 "$HERE/swd.py" st-reset --elf "$OUT/rp.elf" \
+    || echo "WARNING: could not ask the ST for a reset" >&2
+fi
 if [ "$USE_PROBE" = 1 ]; then
-  python3 "$HERE/swd.py" program "$OUT/rp.elf"
-elif picotool load -f -x "$OUT/rp.uf2" > "$OUT/picotool.log" 2>&1; then
+  python3 "$HERE/swd.py" program "$OUT/rp.elf"  # asks for a quiet card first
+elif ! python3 "$HERE/swd.py" quiet 2>&1 | grep -q "did not leave the card alone" &&
+     picotool load -f -x "$OUT/rp.uf2" > "$OUT/picotool.log" 2>&1; then
   echo "Flashed with picotool"
 else
   echo "picotool could not flash ($(grep -m1 -i 'no accessible\|error' "$OUT/picotool.log" || echo 'see picotool.log')); using the Debug Probe"
@@ -134,6 +150,9 @@ if python3 "$HERE/swd.py" running "$OUT/rp.elf" --timeout "$TIMEOUT" \
    && { [ "$BUILD_ID" = no-build-id ] \
         || [ "$(python3 "$HERE/swd.py" build-id "$OUT/rp.elf")" = "$BUILD_ID" ]; }; then
   echo "Running $TYPE $BUILD_ID"
+  if [ "$RESET_ST" = 1 ]; then
+    python3 "$HERE/swd.py" hello "$OUT/rp.elf" --timeout 30 || exit 1
+  fi
   exit 0
 fi
 echo "ERROR: the RP is not running $TYPE $BUILD_ID" >&2

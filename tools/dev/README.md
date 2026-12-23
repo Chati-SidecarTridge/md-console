@@ -79,6 +79,7 @@ tools/dev/flash.sh debug                  # build, flash, check over SWD
 tools/dev/flash.sh release --probe        # flash through the Debug Probe without trying picotool
 tools/dev/flash.sh debug --build-only     # build only
 tools/dev/flash.sh debug --src /tmp/src   # build another copy of rp/src (an example applied, a patch)
+tools/dev/flash.sh debug --reset-st       # ask the ST to reset, flash, wait for the ST's hello
 ```
 
 Builds out of tree in `tools/dev/builds/<type>`, incrementally, with the settings of the
@@ -100,6 +101,13 @@ the RP (it needs the RP's USB). Then `flash.sh` checks the result over SWD with 
 booted the ELF, its flash matches the ELF byte for byte, and it carries the new build ID. On
 failure it exits with 1 and prints the console since the last boot.
 
+`--reset-st` (through the Debug Probe) takes the hands off the ST: before flashing it asks the ST
+for a cold reset through the running image's command sentinel (`swd.py st-reset`; `userfw` waits a
+couple of seconds, then resets), and after the checks it waits for the ST's hello to the new image
+(`swd.py hello`). It works while the ST runs the app; from GEM the ST ignores the sentinel, so
+reset it by hand. Without `--reset-st` the ST keeps running across the flash, whose stopped bus it
+does not survive cleanly.
+
 ## Debug probe: `swd.py`
 
 The tools talk to the RP only through picotool, the Debug Probe and the console UART, never through
@@ -110,6 +118,9 @@ python3 tools/dev/swd.py running tools/dev/builds/debug/rp.elf   # booted this f
 python3 tools/dev/swd.py verify tools/dev/builds/debug/rp.elf    # flash identical to the ELF?
 python3 tools/dev/swd.py build-id                                # which build is on the RP?
 python3 tools/dev/swd.py counters --watch 2                      # frames, blits, overruns, per second
+python3 tools/dev/swd.py downloads --watch 10                    # where a downloaded file's time goes
+python3 tools/dev/swd.py frames --watch 10                       # where the main loop's time goes
+python3 tools/dev/swd.py card --watch 10                         # the card's reads and writes a second
 python3 tools/dev/swd.py ikbd-log ikbd.txt --seconds 60          # record the IKBD stream (debug)
 python3 tools/dev/swd.py heap --watch 5 --csv tools/dev/logs/heap.csv
 python3 tools/dev/swd.py shared                                  # the window's shared block
@@ -120,11 +131,33 @@ python3 tools/dev/swd.py app demo 3                              # a demo dispat
 python3 tools/dev/swd.py select short                            # press SELECT: the RP restarts
 python3 tools/dev/swd.py crash                                   # why did it last reboot?
 python3 tools/dev/swd.py postmortem                              # halt, backtraces, resume
+python3 tools/dev/swd.py gdb --ex console-frames                 # GDB in batch, the app's commands
+python3 tools/dev/swd.py gdb --script bp.gdb --seconds 10        # breakpoint scripts for 10 s
+python3 tools/dev/swd.py st-reset                                # ask the ST for a cold reset
+python3 tools/dev/swd.py hello tools/dev/builds/debug/rp.elf     # wait for the ST's hello
 python3 tools/dev/swd.py read 0x20030000 64 window.bin           # dump memory
 python3 tools/dev/swd.py program tools/dev/builds/debug/rp.elf   # flash through the probe
 python3 tools/dev/swd.py reset                                   # reset the whole chip, watchdog-style
 python3 tools/dev/swd.py resume                                  # release cores a debugger left halted
 ```
+
+`frames` reads md-console's `consoleFrameTimes` (`console_menu.h`), release builds included, and
+prints the main loop's passes a second and their time per pass: the menu (what to fetch, split
+into the plan ahead, the search index's build and the list with the background walk; the cache's
+poll; the publish, its wait for the ST included; the rest, mostly drawing), the network and the
+sound, and since boot the longest pass; then how many passes took over 20, 40, 60, 100 and 200 ms.
+
+`card` reads `sdcardTraffic` (`sdcard.c`): FatFs's sector reads and writes, their sectors and
+time, per second with `--watch`.
+
+`downloads` reads md-console's `consoleNetTimes` (`console_net.h`), release builds included, and
+prints its sums per file: the fetch's start (the file opened, the request sent), the wait for
+the headers, the body, the main loop noticing the last byte, the close, the rename (from the close to the
+file under its name: the next file's request goes out first, so it holds that too), the gap from
+the last byte to the next file's request (gaps under a second) and the card checks (`f_stat`s of files the cache may lack); since
+boot, or with `--watch SECONDS` over each span. Debug builds log the same for every file (`net:
+N us, K KB/s, start ..., headers ..., body ..., seen ..., close ..., rename ..., gap ...; W
+writes, U us, longest L us; C card checks`).
 
 `counters` reads, without halting: the ST's hellos, the frames published, the blits the ST
 acknowledged, the publishes that gave up waiting for an acknowledgement (`fbAckTimeouts`: expected
@@ -248,3 +281,111 @@ to `logs/` and exits 0 only when every check passes.
   as a floor: core 1's jobs and the demos' function pointers are called indirectly).
 
 `logs/` and `builds/` are generated here and are gitignored.
+
+## GDB: `swd.py gdb`
+
+GDB on the running RP through an OpenOCD GDB server, with md-console's own commands from
+`tools/dev/gdb/console.gdb` (`console-frames`, `console-input`, `console-audio`,
+`console-session`; plain GDB command language, no Python needed). `--ex CMD` runs commands in
+batch and leaves the RP running; `--script FILE` loads breakpoint scripts and `--seconds S` runs
+them for that long, then resumes both cores and detaches; with neither, an interactive session.
+The RP's timer keeps running while GDB holds the cores, so the firmware's waits do not stretch.
+Only one program can hold the probe: no other `swd.py` command works while a session is open.
+
+## Scripted runs in Hatari: `hatari_run.py`
+
+```bash
+tools/dev/mdfw.sh build                                                   # build/md-console.mdfw
+python3 tools/dev/hatari_run.py --sd build/sample --expect tools/dev/scripts/menu-controls.exp --name menu
+python3 tools/dev/hatari_run.py --machine st --sd build/sample --expect tools/dev/scripts/menu-controls.exp
+python3 tools/dev/hatari_run.py --record --sd build/sample --expect tools/dev/scripts/menu-controls.exp  # run.avi, with sound
+```
+
+md-console's firmware in EmuMD's Hatari (`emu/README.md`), headless, one folder per run under
+`tools/dev/logs/runs/<date>-<machine>[-name]/`: the command, everything Hatari and the firmware
+printed (`hatari.out`), the screenshots, the emulated card, and `result.txt` (PASS or FAIL, the
+steps reached). The steps of an expectations file (`tools/dev/scripts/*.exp`) are listed at the
+top of the script: `expect` a firmware log line, `key`, `hold`, `combo` (keys pressed together), `fire`, `mouse`, `click`, `shot`,
+`record` the sound, `video` (with `--record`: `run.avi` from here, picture and sound), `reset`,
+`debug` for Hatari's debugger. `key` presses and releases in one
+event: in fast-forward a host-timed hold is seconds of the ST's time, and ESC to GEM needs the
+release within 200 ms. Machines: `ste` (TOS 1.62, the default), `st` (TOS 1.04), `megaste`
+(TOS 2.06); the paths default to the repository's and the environment overrides them (`HATARI`,
+`TOS_STE`, `TOS_ST`, `TOS_MSTE`, `RUNS`).
+
+`--realtime` runs the emulation at the ST's own speed. The RP's clock in EmuMD is the
+emulation's, so in fast-forward a `sleep` of the script is many seconds of the firmware's time:
+a script that photographs something timed (`preview.exp`, the disks arriving) needs it.
+md-console's scripts. Over the sample, offline (`--sd build/sample --md-option wifi=off`):
+`menu-controls.exp`, `hero-row.exp`, `browse-letters.exp`, `keys.exp` (letters, F2, the TOS
+country), `sound.exp` (`--sound`, with `--trace psg_write` for Hatari's log of the YM writes),
+`music-key.exp` (`--sound`: F1 off, a cold reset keeps it, F1 on), `builtin-tune.exp` (`--sound
+--realtime`, a copy of the sample without `console/MUSIC`), `sound-reset.exp` (`--sound
+--realtime`: a warm reset, the tune plays on), `walkthrough.exp` (`--realtime --record`: a walk
+through B and T and their previews, to watch), `missing-letter.exp` (a copy without
+`console/INDEX/Q.IDX`). Against the published host: `fetch-list.exp` and `download-led.exp` (a copy
+of the sample without `console/INDEX/Q.IDX`: Q's index fetched over EmuMD's Wi-Fi, the LED
+blinking), `fetch-disk.exp` (a disk downloaded while the menu is browsed: a copy of the sample with
+a `console/TEST` folder and a `console/NETTEST.TXT` that reads `console/DISK/04/04302DB7.D01
+/console/TEST/DISK.BIN`; debug builds fetch the files that list names), and, from an empty card
+with `--realtime`, `preview.exp`, `ready-row.exp`, `launch-select.exp` and `back-where-left.exp`
+(B17 Flying Fortress's four disks), `hints.exp`; `launch.exp` (`--md-option wifi=off`) on a card
+one of those leaves.
+
+`--md-option KEY=VALUE` (repeatable) passes an option to EmuMD: `wifi=off`, `wifi=badauth`,
+`wifi=nonet`, `wifi=fail` and the rest of its guide's Wi-Fi options. EmuMD's network is this
+computer's, through slirp: the device is 10.0.2.15, and this computer is 10.0.2.2. md-console's
+EmuMD build fetches from the published host, as the device does (its `HOST` setting's default).
+Scripts over the sample run with `--md-option wifi=off`, so the published lists do not replace the
+sample's mid-run; the scripts that fetch (`fetch-list`, `download-led`, `fetch-disk`, `preview`,
+`ready-row`, `launch-select`, `back-where-left`) run against the published content, most from an
+empty card. `tools/dev/content_server.py` stays for tests of the client against a slow or failing
+server; a run uses it only with EmuMD's flash kept in a file (`--md-option flash=FILE`) whose
+`HOST` setting points at `http://10.0.2.2:<port>`.
+
+## A picture on screen as its file says: `check_picture.py`
+
+```bash
+python3 tools/dev/hatari_run.py --sd build/sample --expect tools/dev/scripts/hero-row.exp --name hero
+python3 tools/dev/check_picture.py tools/dev/logs/runs/<run>/shots/first.png \
+    build/sample/console/GAME/<xx>/<id>.PIC
+```
+
+Compares a screenshot with a sample picture pixel for pixel (each colour reduced to the ST's 3 bits a
+channel): by default the screen's rows 0..77 with the picture's rows from 30, the hero's top, which
+nothing is drawn over. The firmware logs each hero's id (`menu: hero T-bird (99DF74D3)`).
+
+## The content server: `content_server.py`
+
+```bash
+python3 tools/make_sample.py                                  # build/sample (gitignored)
+python3 tools/dev/content_server.py --port 8080               # serves build/sample
+python3 tools/dev/content_server.py --latency-ms 250 --kbps 150 --https-port 8443
+curl 'http://localhost:8080/_knobs?latency=600&kbps=40&drop=0.1'   # change the knobs while it runs
+```
+
+md-console's content as a catalogue's host would serve it, from this computer, so the device and
+EmuMD can fetch it before anything is hosted: latency, KB/s, a slow first byte and dropped
+connections for every request (`/_knobs` changes them while it runs), and failures for one file by
+a prefix on its path (`/_404/`, `/_500/`, `/_html200/`, `/_truncated/`, `/_stall/`, `/_drop/`,
+`/_slow/`, `/_redirect/`, a 302 to the plain path, `/_chunked/`, the file with
+`Transfer-Encoding: chunked`). The firmware asks for fixed paths, so
+`/_knobs?fail=404` (any of those names) makes every plain request fail that way until `fail=`;
+`fail=redirect` sends each to `/_direct/<path>`, which the knob leaves alone. HTTPS uses a self-signed certificate made on first run
+(`tools/dev/builds/content-server-cert/`). Every request is logged with its time, path, status,
+bytes and milliseconds to `tools/dev/logs/content_server.log`, so a prefetch order can be read back.
+
+## Where these tools come from
+
+| File | Taken from | Commit |
+| --- | --- | --- |
+| `console.py`, `measure_builds.sh`, `stackdepth.py`, `tools_harness.py` | md-framebuffer-template | `aafed93`, `0af40ae` |
+| `swd.py` | md-framebuffer-template, plus `st-reset` and `hello` from md-chorensa and `gdb` from vcs-rom-emulator (itself from md-rom-emulator), with the RP2040's timer | `0af40ae`, `c2c7ddf`, `12eb4fb` |
+| `flash.sh` | md-framebuffer-template, plus `--reset-st` from md-chorensa | `0af40ae`, `af73cbb` |
+| `gdb/console.gdb` | written here, after vcs-rom-emulator's `gdb/vcsrom.gdb` | |
+| `content_server.py` | written here, after md-rom-emulator's `testserver.py` (itself from md-browser's) | |
+| `check_picture.py` | written here | |
+| `hatari_run.py` | md-chorensa's `tools/re/hatari_run.py`, with this repository's paths in place of its config file, borders off | `0694d25` |
+| `mdfw.sh`, `build_hatari_fork.sh`, `hatari_fork.cmake` | md-drives-emulator (`mdfw.sh` without its card-logic step) | `cbb0389` |
+
+A fix that applies to the source goes back to it.

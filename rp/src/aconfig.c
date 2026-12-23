@@ -5,9 +5,30 @@
 // loader reads only as many stored entries as there are defaults, so one
 // default fewer silently drops the last setting a user saved. To retire a
 // setting, leave its entry here and stop reading it.
-static SettingsConfigEntry defaultEntries[] = {
-    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/test"},
+static const SettingsConfigEntry defaultEntries[] = {
+    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/console"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
+    {ACONFIG_PARAM_MUSIC, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_HOST, SETTINGS_TYPE_STRING, ACONFIG_HOST_DEFAULT},
+    {ACONFIG_PARAM_CACHE_FREE, SETTINGS_TYPE_INT, "64"},
+    {ACONFIG_PARAM_PREFETCH, SETTINGS_TYPE_INT, "3"},
+    /* The floppy, as the collection's tests ran it: enabled, booting, XBIOS
+     * trap on, drive B empty. A launch fills the drive A slots in RAM. */
+    {ACONFIG_PARAM_DRIVES_FLOPPY_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_FOLDER, SETTINGS_TYPE_STRING, "/console"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_B, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_BOOT_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_XBIOS_ENABLED, SETTINGS_TYPE_BOOL, "true"},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_2, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_3, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_4, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_5, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_6, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_7, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_8, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_9, SETTINGS_TYPE_STRING, ""},
+    {ACONFIG_PARAM_DRIVES_FLOPPY_DRIVE_A_10, SETTINGS_TYPE_STRING, ""},
 };
 
 // Create a global context for our settings
@@ -87,7 +108,7 @@ int aconfig_init(const char *currentAppId) {
   //      next 2 bytes  => sector index
   //    Stop on zero-filled UUID or invalid data or out-of-bounds.
   uint8_t *ptr = lookupStart;
-  uint32_t flashAddress = 0;  // Will remain 0 if we don't find a match
+  uintptr_t flashAddress = 0;  // Will remain 0 if we don't find a match
 
   while ((size_t)(ptr - lookupStart) + ACONFIG_LOOKUP_ENTRY_SIZE <= lookupLen) {
     DPRINTF("Lookup entry at %X is %s\n", ptr, (const char *)ptr);
@@ -113,7 +134,7 @@ int aconfig_init(const char *currentAppId) {
 
       // Convert sector number to actual flash address
       flashAddress =
-          (uint32_t)&_config_flash_start + (sector * FLASH_SECTOR_SIZE);
+          (uintptr_t)&_config_flash_start + (sector * FLASH_SECTOR_SIZE);
       DPRINTF("Configuration flash address found sector:%u addr: 0x%X\n",
               sector, flashAddress);
       break;

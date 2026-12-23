@@ -1,0 +1,38 @@
+# A launch (run with --realtime on a card whose ready row holds a game with
+# its real disks, such as the one a first start against the collection's
+# export leaves): fire on the ready game opens its preview, fire on play
+# opens the launch screen, which copies each disk to its playing copy
+# (PLAY/<set>/Dnn.rw), up goes back and fire again finds the copies there;
+# fire on start restarts the RP into the launch image, the ST cold-resets
+# and boots the game's first disk, read-write, through the Drives
+# Emulator's floppy; the crackers' menu comes up.
+expect start menu: letter \*, 1 games
+expect hello ST hello #1: machine
+expect session menu: new ST session
+sleep 1
+key space
+expect open menu: FIRE at \* 1, preview of
+sleep 2
+key space
+expect play menu: PLAY
+expect launch menu: launch screen for
+expect ready menu: disks ready to start
+sleep 1
+shot launch-screen
+key up
+expect back menu: UP on the launch screen, back to the preview
+sleep 1
+key space
+expect again launch: 0 bytes to copy
+expect ready-again menu: disks ready to start
+key space
+expect start menu: START
+expect taken launch: game [0-9A-F]+ of
+expect slot launch: drive A slot 1: .*/PLAY/[0-9A-F]+/D[0-9]+.rw
+expect rw Floppy image is read/write
+expect mounted Floppy image .* opened successfully in Drive A
+expect floppy launch: the floppy is ready
+expect vectors Saving vectors
+expect boot DISK READ A: \(0\) - LSECTOR: 0
+sleep 20
+shot crackers-menu

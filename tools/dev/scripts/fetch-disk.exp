@@ -1,0 +1,29 @@
+# A disk-sized download while the menu is browsed (a debug build; run with
+# --realtime on a copy of the sample whose console/NETTEST.TXT reads
+# 'console/DISK/04/04302DB7.D01 /console/TEST/DISK.BIN', B17's first disk on
+# the published host, and a console/TEST folder). Every move is answered while
+# the file arrives; then it is on the card whole.
+expect hello ST hello #1: machine
+expect session menu: new ST session
+# The fetch starts as soon as the Wi-Fi is up, which races the ST's hello; at
+# 60 KB/s it lasts about 13 s, past the browsing below.
+sleep 1
+key right
+expect r1 menu: RIGHT at A 2
+key right
+expect r2 menu: RIGHT at A 3
+key right
+expect r3 menu: RIGHT at A 4
+key down
+expect b menu: DOWN at B
+sleep 1
+key space
+expect open menu: FIRE at B
+sleep 1
+key up
+expect back menu: UP in the preview, back at B
+key left
+expect l1 menu: LEFT at B
+shot browsing
+expect fetched net: fetched /console/TEST/DISK.BIN, 839680 bytes
+expect figures net: .* KB/s, .* writes

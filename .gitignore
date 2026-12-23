@@ -71,3 +71,9 @@ tools/dev/builds/
 
 # Host tests: build output
 tests/host/build/
+
+# EmuMD: the emulated card and the TOS images (linked locally)
+emu/sd/
+emu/tos/
+# The scripted runs' expectations files (tools/dev/hatari_run.py), not linker output
+!tools/dev/scripts/*.exp

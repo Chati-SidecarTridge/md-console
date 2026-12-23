@@ -1,0 +1,33 @@
+# The preview against the published host, from an empty card (run with
+# --realtime and a card with nothing on it): B's first game, B17 Flying
+# Fortress, opens on fire once its picture is there; the action bar fills
+# while its disks download; left and right step through its shots and wrap;
+# up goes back with the focus kept. Fire on play launches the game
+# (launch.exp). --realtime: the RP's clock is the emulation's, which
+# fast-forward runs ahead of the script's.
+expect hello ST hello #1: machine
+expect lists sync: the list of B updated
+sleep 2
+key down
+expect b menu: DOWN at B 1
+expect hero menu: hero B17 Flying Fortress Microprose \([0-9A-F]+\)$
+sleep 1
+key space
+expect open menu: FIRE at B 1, preview of B17 Flying Fortress
+sleep 1
+shot getting
+expect ready menu: disks of B17 Flying Fortress Microprose here
+sleep 1
+shot ready
+key right
+expect next-shot menu: RIGHT in the preview, shot 2 of [0-9]
+sleep 1
+shot second
+key left
+expect first-shot menu: LEFT in the preview, shot 1 of [0-9]
+key left
+expect wrap menu: LEFT in the preview, shot [2-9] of [0-9]
+key up
+expect back menu: UP in the preview, back at B 1
+key right
+expect kept menu: RIGHT at B 2
