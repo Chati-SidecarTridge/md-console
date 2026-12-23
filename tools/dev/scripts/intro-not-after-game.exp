@@ -34,3 +34,9 @@ expect hello2 ST hello #1: machine
 expect session2 menu: new ST session
 sleep 2
 shot menu-no-logo
+# Leaving for Booster and being started again plays it: the mark was used up.
+key esc
+sleep 1
+key 0x1C
+expect booster Returning to Booster
+expect intro-again menu: intro$
