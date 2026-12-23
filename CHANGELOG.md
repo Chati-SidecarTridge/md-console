@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.1 (2026-12-23)
+
+- The SidecarTridge logo also plays when Booster starts the app, so you see it the first
+  time too. Before, it played only when the Atari was powered on. It is still skipped on
+  the way back from a game and after SELECT.
+
+---
+
 ## v1.0.0 (2026-12-23)
 
 The first release of Games Console, which turns the Atari ST into a games console
