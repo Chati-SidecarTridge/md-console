@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0 (2026-12-21)
+## v1.0.0 (2026-12-23)
 
 The first release of Games Console, which turns the Atari ST into a games console
 playing the collection SidecarTridge publishes.
