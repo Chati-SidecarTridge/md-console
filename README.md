@@ -79,13 +79,13 @@ to the menu.
    the crackers' menu. **Take any disk out of the Atari's floppy drive.**
 3. **Fire: start** boots the game from its disks.
 
-Each game plays from its own copy of its disks on the microSD card, so saves are kept.
+Games play from your own copy of their disks on the microSD card, so saves are kept. Games
+on the same crackers' disks share one copy.
 
 During a game:
 
 - A short press on **`SELECT`** puts the next disk of the set in drive **A:**. The green
-  LED blinks that disk's number. Press it briefly: holding it for 10 seconds is a factory
-  reset, which erases the Multi-device's settings.
+  LED blinks that disk's number.
 - The green LED flickers while the floppy is read or written.
 - **Reset** the Atari to come back to the menu. The game you played waits in the `*` row.
 
@@ -96,8 +96,14 @@ first use.
 
 - The catalogue, its pictures and its music are a cache that keeps itself up to date with
   the host. When the card has less than 64 MB free, the oldest files are deleted.
-- `PLAY/` holds each game's own copy of its disks, saves included. The cache never
-  deletes them.
+- `PLAY/` holds your own copy of the disks of each game you have started, saves included.
+  The app never deletes or replaces them.
+
+### SELECT in the menu
+
+SELECT is for changing disks during a game. In the menu a short press restarts the
+Multi-device, and the Atari then needs a reset. **Do not hold it for 10 seconds in the
+menu**: that is a factory reset, which erases the Multi-device's settings.
 
 ### The screen
 

@@ -6,7 +6,7 @@ the firmware's cartridge image, and a folder stands in for the microSD card. It 
 the menu's logic, its screens and its input, on every machine Hatari emulates.
 
 It times nothing (the emulated Multi-device is infinitely fast: the DRAW/C2P readout shows about 0)
-and has no PIO, DMA, SELECT or real timing, so timing, the bus, the sound as heard and sign-off stay
+and has no PIO, DMA or real timing, and SELECT only as a scripted tap during a game, so timing, the bus, the sound as heard and sign-off stay
 on the device, with the tools in `tools/dev/`.
 
 ## Set-up
@@ -43,7 +43,7 @@ cartridge image from `rp/src/include/target_firmware.h`.
 - `fb_workers.c`: the framebuffer's Thumb assembly workers as the C they stand for, shared with the
   host tests (`tests/host/`).
 - `template_extra.c`: `commemul_latest()` and `commemul_getOverruns()` on EmuMD's ROM3 ring, and
-  `select_poll()` (SELECT is never pressed here).
+  `select_poll()` (SELECT is pressed by the runner's `select tap` step, during a launch only).
 
 Pointer truncation fails the build: addresses are 64 bits here, so what derives from the cartridge
 window or flash is kept in `uintptr_t`. In the firmware, `EMUMD` selects the host's way where the

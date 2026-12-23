@@ -12,7 +12,8 @@ playing the collection SidecarTridge publishes.
   letter or digit key jumps to its row. Tab searches by title, F2 picks a random game,
   and F1 turns the music on or off and remembers it.
 - A game's page shows its title, screenshots and crackers' menu, the machines it plays
-  on and its disks. Fire on *play* copies the disks and starts the game.
+  on and its disks. Fire on *play* opens the launch screen, which prepares the disks and
+  says what to press in the crackers' menu; Fire again starts the game.
 - The `*` row holds the game you last played, and the menu starts there after a game.
 - On power-on the SidecarTridge logo bounces in with a jingle; any key skips it.
 - Hints under the row show a first-time user the controls. Problems are explained in
@@ -23,7 +24,7 @@ playing the collection SidecarTridge publishes.
 ### Games
 
 - The disks play through the Drives Emulator's floppy emulation (md-drives-emulator
-  v1.2.2), each game from its own copy on the card, so saves are kept.
+  v1.2.2), from your own copy on the card, so saves are kept.
 - SELECT puts the next disk of a set in drive A, and the green LED blinks its number.
   The LED also flickers while the floppy is read or written.
 - To come back to the menu, reset the ST.
@@ -38,8 +39,9 @@ playing the collection SidecarTridge publishes.
 - Two files download at once. Each file is checked against its CRC-32 before it gets
   its final name, so a file under its final name is always complete.
 - The card is a cache kept in step with the host: a changed game's files are replaced,
-  and the oldest files are deleted when the card has less than 64 MB free. A game's
-  disk copies are never removed.
+  and the oldest files are deleted when the card has less than 64 MB free. Your
+  own disk copies are never removed or replaced. When nothing can be removed the menu
+  says the card is full and stops downloading pictures and disks.
 - Measured on the device while filling an empty card: about 2 files a second, with the menu
   at 21–23 frames a second. At rest the menu runs at 50 frames a second.
 

@@ -56,7 +56,7 @@ The one file the RP asks for at every start. If its serial is the card's, nothin
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 4 | `"MDCC"` |
-| 4 | 2 | the layout's version, 4 (the RP reads only the version it was built for, and leaves the card's content as it is when the host publishes another) |
+| 4 | 2 | the layout's version, 5 (the RP reads only the version it was built for, and leaves the card's content as it is when the host publishes another) |
 | 6 | 2 | 27, the number of letter entries |
 | 8 | 4 | serial: grows by one with every publication |
 | 12 | 4 | the publication's date, seconds since 1970 (UTC) |
@@ -177,7 +177,11 @@ name[32], author[32]), then 14 YM registers a frame, frame-major (register 13 = 
 
 - A new serial in `CATALOG.BIN`: the RP fetches the letter indexes whose size or CRC-32 changed.
 - A changed index: for each game the RP compares the record's checksums with the old record's and
-  fetches only the files whose checksum changed, when they are next needed.
+  deletes the files whose checksum changed, the disk set's `.SET` included; they are fetched again
+  when they are next needed. A game new to the letter has all its files deleted: it may come from
+  another letter, with older ones. A tile page is deleted when any of its places holds another game
+  or another checksum.
+- A changed `MUSIC/TUNES.IDX`: a tune whose checksum changed under its number is deleted.
 - Disks never change under a set id: a corrected disk gets a new set id.
 
 ## Decided with this version
