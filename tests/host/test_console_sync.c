@@ -32,6 +32,8 @@
 /* ---- The card ---- */
 
 static uint64_t card_free;
+static const char *bad_file; /* reading past its first 1 KB fails */
+static FILE *bad_open;
 
 static void host_path(const char *path, char *out) { snprintf(out, 300, "%s%s", CARD, path); }
 
@@ -39,9 +41,11 @@ FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
   char p[300];
   host_path(path, p);
   fp->host = fopen(p, mode & FA_WRITE ? "wb" : "rb");
+  if (bad_file && strstr(path, bad_file)) bad_open = fp->host;
   return fp->host ? FR_OK : FR_NO_FILE;
 }
 FRESULT f_read(FIL *fp, void *buff, UINT btr, UINT *br) {
+  if (fp->host == bad_open && ftell(fp->host) >= 1024) return FR_DISK_ERR;
   *br = (UINT)fread(buff, 1, btr, fp->host);
   return FR_OK;
 }
@@ -53,6 +57,7 @@ FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
   return fseek(fp->host, (long)ofs, SEEK_SET) == 0 ? FR_OK : FR_DISK_ERR;
 }
 FRESULT f_close(FIL *fp) {
+  if (fp->host == bad_open) bad_open = NULL;
   fclose(fp->host);
   return FR_OK;
 }
@@ -430,6 +435,27 @@ static int case_full(void) {
   const char *more[] = {"GAME/11/11000001.PIC", "GAME/12/12000001.PIC", "GAME/13/13000001.PIC"};
   want_paths(more, 3, 10000);
   CHECK_EQ(total_fetches(), before); /* no room: not even asked for */
+  CHECK(!here("GAME/11/11000001.PIC"));
+  TEST_END();
+}
+
+/* A full card gets out of it once other games have been looked at: what kept
+ * it full is old by then, and goes for what is wanted now. */
+static int case_recovers(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(100ull * MB);
+  const char *old = "GAME/10/10000001.PIC", *next = "GAME/11/11000001.PIC";
+  want_paths(&old, 1, 4);
+  console_sync_wrote(80u * MB); /* something else took the room */
+  passes(400);                  /* the folders walked */
+  want_paths(&next, 1, 400);
+  CHECK(console_sync_card_full());
+  CHECK(here(old) && !here(next));
+  for (uint32_t id = 1; id <= 8; id++) console_sync_seen(id, false);
+  want_paths(&next, 1, 4000);
+  CHECK(!here(old) && here(next));
+  CHECK_EQ(on_host(next)->fetches, 1);
   TEST_END();
 }
 
@@ -460,6 +486,60 @@ static int case_short(void) {
   TEST_END();
 }
 
+/* A game opened, and one played, while the folders are walked for old files:
+ * theirs stay. */
+static int case_opened_meanwhile(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  publish_all(1, g, n, 1);
+  power_on(1000ull * MB);
+  want_everything();
+  for (uint32_t id = 1; id <= 8; id++) console_sync_seen(id, false); /* all are old */
+  console_sync_wrote(940u * MB); /* the card runs short: the walk starts */
+  passes(100); /* half of it: GAME's folders seen */
+  console_sync_seen(0x10000001u, false);
+  console_sync_played(0x32222223u);
+  for (uint32_t id = 11; id <= 16; id++) console_sync_seen(id, false); /* six after them */
+  passes(100);
+  CHECK(!here("GAME/11/11000001.PIC")); /* old files did go */
+  CHECK(here("GAME/10/10000001.PIC"));
+  CHECK(here("DISK/32/32222223.SET"));
+  CHECK(!console_sync_card_full());
+  TEST_END();
+}
+
+/* The card fails while the new list is compared: the update is not done, and
+ * is once the card reads again. On case_fill's card. */
+static int case_card_error(void) {
+  game_t g[32];
+  int n = catalogue(g);
+  for (int i = 0; i < A_GAMES; i++) g[i].version = 2;
+  publish_all(2, g, n, 1);
+  bad_file = "INDEX/A.NEW";
+  card_free = 1000ull * MB;
+  console_sync_init(true);
+  passes(400);
+  CHECK(here("CATALOG.BIN") && on_host("CATALOG.BIN")->fetches == 1);
+  CHECK(!console_sync_busy()); /* waiting to try again */
+  bad_file = NULL;
+  passes(4000); /* past the retry */
+  want_everything();
+  CHECK_EQ(stale_files(), 0);
+  CHECK(here("GAME/1B/1B000001.PIC"));
+  TEST_END();
+}
+
+static int case_look_ahead(void) {
+  game_t g[32];
+  publish_all(1, g, catalogue(g), 1);
+  power_on(100ull * MB);
+  CHECK(!console_sync_low_space());
+  console_sync_wrote(32u * MB); /* 68 MB: over the margin, under it and 8 MB */
+  CHECK(console_sync_low_space());
+  CHECK(!console_sync_card_full());
+  TEST_END();
+}
+
 static int run(const char *name, int (*test)(void), bool new_card) {
   if (new_card && system("rm -rf " CARD) != 0) return 1;
   printf("%s: ", name);
@@ -478,7 +558,12 @@ static int run(const char *name, int (*test)(void), bool new_card) {
 int main(void) {
   int failed = run("an empty card filled", case_fill, true);
   failed |= run("a changed catalogue", case_update, false);
+  failed |= run("an empty card filled again", case_fill, true);
+  failed |= run("a card error in an update", case_card_error, false);
   failed |= run("a full card", case_full, true);
+  failed |= run("a full card recovers", case_recovers, true);
   failed |= run("a card short of space", case_short, true);
+  failed |= run("a game opened meanwhile", case_opened_meanwhile, true);
+  failed |= run("room for look-ahead", case_look_ahead, true);
   return failed;
 }

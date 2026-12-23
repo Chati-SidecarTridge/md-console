@@ -9,7 +9,7 @@ typedef unsigned int UINT;
 typedef uint32_t FSIZE_t;
 typedef unsigned char BYTE;
 typedef uint32_t DWORD;
-typedef enum { FR_OK = 0, FR_DISK_ERR, FR_NO_FILE = 4, FR_NO_PATH = 5, FR_EXIST = 8, FR_LOCKED = 16 } FRESULT;
+typedef enum { FR_OK = 0, FR_DISK_ERR, FR_NOT_READY = 3, FR_NO_FILE = 4, FR_NO_PATH = 5, FR_EXIST = 8, FR_LOCKED = 16 } FRESULT;
 #define FA_READ 0x01
 #define FA_WRITE 0x02
 #define FA_CREATE_ALWAYS 0x08

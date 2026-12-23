@@ -615,12 +615,11 @@ static void act_launch(const console_action_t *a) {
         break;
       }
       DPRINTF("menu: START %s\n", s_shown.title);
-      console_launch_prepare_cancel();
       /* After the way back the menu starts on it; its disks stay. */
       mark_played(s_shown.id, game_letter(s_focus));
       console_sync_played(s_shown.set_id);
       console_sync_save_now();
-      console_net_stop(); /* the RP restarts: no file left open on the card */
+      console_menu_close_files();
       console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus),
                                  s_shown.game_disk};
       console_launch_go(&launch);
@@ -632,6 +631,12 @@ static void act_launch(const console_action_t *a) {
 
 static void search_act(const console_action_t *a, uint32_t now);
 static void back_to_booster(void);
+
+void console_menu_close_files(void) {
+  console_launch_prepare_cancel();
+  console_search_close();
+  console_net_stop();
+}
 
 static void act(const console_action_t *a, uint32_t now) {
   if (s_confirm) { /* fire: yes; a direction: no */
@@ -949,8 +954,7 @@ static void draw_search(void) {
  * Booster's cartridge). */
 static void back_to_booster(void) {
   DPRINTF("menu: ESC, back to Booster\n");
-  console_launch_prepare_cancel();
-  console_net_stop();
+  console_menu_close_files();
   console_sync_save_now();
   st_session_return_to_booster();
 }
@@ -1176,7 +1180,8 @@ static void load_set(void) {
 
 static void enter_preview(uint32_t now) {
   (void)now;
-  /* Seen, and its disks with it (the set's own recency), written now. */
+  /* Seen, and its disks and its menu's picture with it, written now. */
+  if (s_shown.menu_id) console_sync_seen(s_shown.menu_id, false);
   console_sync_seen(s_shown.set_id, false);
   console_sync_seen(s_shown.id, true);
   s_mode = MODE_PREVIEW;

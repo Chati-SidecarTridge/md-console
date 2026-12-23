@@ -376,8 +376,15 @@ static void removal_step(uint32_t now) {
   for (int i = 0; i < SHARDS_A_PASS && s_walk < 3 * 256; i++) offer_shard(s_walk++);
   if (s_walk < 3 * 256) return;
   s_walk = -1;
-  unsigned removed = 0;
+  /* The walk took seconds: what was opened or played meanwhile stays. */
+  s_keep = console_recency_newest(&s_recency, KEEP_NEWEST);
+  unsigned removed = 0, spared = 0;
   for (int i = 0; i < s_evict.count; i++) {
+    if (console_recency_pinned(&s_recency, s_evict.id[i]) ||
+        console_recency_stamp(&s_recency, s_evict.id[i]) >= s_keep) {
+      spared++;
+      continue;
+    }
     const char *top = strcmp(s_evict.kind[i], "MNU") == 0 ? "MENU"
                       : (s_evict.kind[i][0] == 'D' || strcmp(s_evict.kind[i], "SET") == 0) ? "DISK"
                                                                                           : "GAME";
@@ -393,14 +400,15 @@ static void removal_step(uint32_t now) {
   if (removed) forget_walked();
   DPRINTF("sync: removed %u old files, %lu MB free\n", removed,
           (unsigned long)(s_free >> 20));
-  if (removed == 0) { /* nothing left to remove */
+  bool full = removed == 0 && spared == 0; /* nothing left to remove */
+  if (full) {
     if (!s_card_full) {
       DPRINTF("sync: the card is full\n");
     }
     s_full_at = now;
     s_full_clock = s_recency.clock;
   }
-  s_card_full = removed == 0;
+  s_card_full = full;
 }
 
 /* ---- The catalogue's update ---- */
@@ -452,7 +460,13 @@ static bool read_olds(const char *path, console_brief_t **out, int *n) {
   return *out != NULL;
 }
 
-static int drop_file(const char *path) { return f_unlink(path) == FR_OK ? 1 : 0; }
+static bool s_drop_error; /* the card failed: an old file may still be there */
+
+static int drop_file(const char *path) {
+  FRESULT r = f_unlink(path);
+  if (r == FR_DISK_ERR || r == FR_NOT_READY) s_drop_error = true;
+  return r == FR_OK ? 1 : 0;
+}
 
 static int drop_game_files(const console_brief_t *g, unsigned files) {
   static const char *const kind[CONSOLE_CRCS] = {"PIC", "PLY", "TIL", "TXT", "MNU"};
@@ -472,8 +486,9 @@ static int drop_game_files(const console_brief_t *g, unsigned files) {
 }
 
 /* The files a letter's new index invalidates, deleted; nothing to do for a
- * letter's first index. False when they could not be told (no memory): the
- * old index must then stay, or the old files would pass for current ones. */
+ * letter's first index. False when they could not all be told or deleted (no
+ * memory, a card error): the old index must then stay, or the old files would
+ * pass for current ones. */
 static bool __attribute__((noinline)) drop_changed(char letter, const char *old_path, const char *new_path) {
   FILINFO fi;
   FRESULT there = f_stat(old_path, &fi);
@@ -487,7 +502,9 @@ static bool __attribute__((noinline)) drop_changed(char letter, const char *old_
     free(olds);
     return false;
   }
-  for (int i = 0; i < nn && next_brief(&f, &now); i++) {
+  s_drop_error = false;
+  int i = 0;
+  for (; i < nn && next_brief(&f, &now); i++) {
     const console_brief_t *old = NULL;
     for (int k = 0; k < no && !old; k++) {
       if (olds[k].id == now.id) old = &olds[k];
@@ -495,6 +512,7 @@ static bool __attribute__((noinline)) drop_changed(char letter, const char *old_
     dropped += drop_game_files(&now, console_cache_drops(old, &now));
     if (console_cache_tile_stale(olds, no, i, &now)) pages |= 1ull << (i / CONSOLE_TILES_A_PAGE % 64);
   }
+  if (i < nn) s_drop_error = true; /* the new index not read whole */
   f_close(&f);
   free(olds);
   for (int p = 0; p * (int)CONSOLE_TILES_A_PAGE < nn; p++) {
@@ -507,7 +525,7 @@ static bool __attribute__((noinline)) drop_changed(char letter, const char *old_
     memset(s_present, 0, sizeof s_present);
     DPRINTF("sync: %d changed files dropped\n", dropped);
   }
-  return true;
+  return !s_drop_error;
 }
 
 /* The same for the tunes: one whose checksum changed under its number. Its own

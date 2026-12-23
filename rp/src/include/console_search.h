@@ -51,4 +51,8 @@ int console_search_poll(uint32_t budget_us, bool *done);
 /* The scan stopped and its file closed (the search window closes). */
 void console_search_stop(void);
 
+/* All of the search's files closed, a list being built given up (it is built
+ * again): before the RP restarts. */
+void console_search_close(void);
+
 #endif /* CONSOLE_SEARCH_H */

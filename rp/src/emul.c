@@ -53,15 +53,14 @@
  * worth copying. Apps that need a fixed cadence can add their own
  * sleep_ms / sleep_until call here. */
 
-/* SELECT in the menu restarts the RP: the downloads stop first, so no file is
- * left open on the card. */
+/* SELECT in the menu restarts the RP: no file is left open on the card. */
 static void select_restart(void) {
-  console_net_stop();
+  console_menu_close_files();
   reset_device();
 }
 
 static void select_factory_reset(void) {
-  console_net_stop();
+  console_menu_close_files();
   reset_deviceAndEraseFlash();
 }
 

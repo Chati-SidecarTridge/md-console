@@ -27,6 +27,10 @@ void console_menu_intro(void);
 /* One pass of the main loop: read the controls, act, draw, publish. */
 void console_menu_frame(void);
 
+/* Every file the menu may be writing closed (a download, a disk's copy, the
+ * search's list): before the RP restarts, whatever the reason. */
+void console_menu_close_files(void);
+
 /* Where the main loop's time goes, in microseconds summed since boot, in
  * every build: read over SWD without stopping the RP (tools/dev/swd.py
  * frames). emul.c times the loop's calls; the menu times its parts. */
