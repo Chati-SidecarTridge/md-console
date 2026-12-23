@@ -295,6 +295,21 @@ These rules apply to every new version:
   then is the tag pushed (`make tag`), which triggers the release workflow.
 - Before tagging: the release build (not a debug build) passes on real hardware, `CHANGELOG.md`
   describes the release for its users, and the planning-reference check above comes back empty.
+- **Every epic ends with an independent verification, before its device checks and its merge.** A
+  new agent, never a fork, gets only the goal, the acceptance, the diff and a clean copy of the
+  tree, frozen while it runs, with a time limit (30 minutes) and a folder of its own, the only place
+  it writes. It is not given the developing session's conclusions, test results or suspicions, and
+  does not open the memory or the planning notes.
+  - It runs the host tests and EmuMD, puts faults into its own copy to see whether the tests notice,
+    and compares the documents with the code.
+  - It never changes this repository, and never uses the probe, the serial console, the SD card,
+    secrets, commits, pushes or `build.sh` (which moves the submodules).
+  - Each finding has a file, a line and the steps that show it, sorted into "must fix" and "small";
+    it lists what it could not check. "Nothing found" is a valid result.
+  - The developing session reproduces a finding before fixing it. One round; a second only to
+    confirm fixes, when they need it.
+  - Diego gets the verdict as written, with anything the developing session disagrees with and why.
+    It replaces neither the full EmuMD suite nor the checks on the device.
 - Commit on epic branches, push them and open their pull requests into the release branch once
   the checks pass. Merging, anything on `main`, tags and publishing wait for Diego's go.
 
