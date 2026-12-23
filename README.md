@@ -73,18 +73,19 @@ The game's page shows its title screen and screenshots (Left / Right), the year,
 publisher, the machines it plays on and the crackers' disk it comes from. Up goes back
 to the menu.
 
-1. **Fire** on **play** downloads the game's disks, if they are not on the card yet. The bar
-   fills while they arrive.
-2. The launch screen tells you which entry to choose on the crackers' menu. **Take any
-   disk out of the Atari's floppy drive.**
-3. **Fire** on **start** boots the game from its disks.
+1. The game's disks start downloading when its page opens, if they are not on the card
+   yet. The bar at the bottom fills as they arrive, then says **Fire: play**.
+2. **Fire** opens the launch screen and prepares the disks. It tells you what to press in
+   the crackers' menu. **Take any disk out of the Atari's floppy drive.**
+3. **Fire: start** boots the game from its disks.
 
 Each game plays from its own copy of its disks on the microSD card, so saves are kept.
 
 During a game:
 
 - A short press on **`SELECT`** puts the next disk of the set in drive **A:**. The green
-  LED blinks that disk's number.
+  LED blinks that disk's number. Press it briefly: holding it for 10 seconds is a factory
+  reset, which erases the Multi-device's settings.
 - The green LED flickers while the floppy is read or written.
 - **Reset** the Atari to come back to the menu. The game you played waits in the `*` row.
 
@@ -94,20 +95,11 @@ Everything lives in the app's folder, `/console` by default. The folder is creat
 first use.
 
 - The catalogue, its pictures and its music are a cache that keeps itself up to date with
-  the host. When the card runs short of space, the oldest files are deleted.
+  the host. When the card has less than 64 MB free, the oldest files are deleted.
 - `PLAY/` holds each game's own copy of its disks, saves included. The cache never
   deletes them.
 
-### Settings
-
-Set in Booster, in the app's settings:
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `FOLDER` | `/console` | The app's folder on the microSD card. |
-| `PREFETCH` | `3` | How many games ahead of the one in view to download (0 to 6). |
-| `CACHEFREE` | `64` | Megabytes to keep free on the card; the oldest files are deleted to make room. |
-| `MUSIC` | `true` | The music at power-on ([F1] changes it). |
+### The screen
 
 The screen runs at 50 Hz on every machine, including one with a 60 Hz TOS, and returns
 to TOS's rate on exit.

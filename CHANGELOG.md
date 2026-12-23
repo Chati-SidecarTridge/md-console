@@ -38,7 +38,7 @@ playing the collection SidecarTridge publishes.
 - Two files download at once. Each file is checked against its CRC-32 before it gets
   its final name, so a file under its final name is always complete.
 - The card is a cache kept in step with the host: a changed game's files are replaced,
-  and the oldest files are deleted when the card has less than `CACHEFREE` MB free. A game's
+  and the oldest files are deleted when the card has less than 64 MB free. A game's
   disk copies are never removed.
 - Measured on the device while filling an empty card: about 2 files a second, with the menu
   at 21–23 frames a second. At rest the menu runs at 50 frames a second.
