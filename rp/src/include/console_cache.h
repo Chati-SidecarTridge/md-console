@@ -22,11 +22,25 @@
 uint32_t console_cache_letters(const console_catalog_t *old,
                                const console_catalog_t *fresh, bool *tunes);
 
-/* The files (bit CONSOLE_CRC_*) a game's new record invalidates on the card:
- * every one whose checksum changed, a file the new record no longer has
- * included. */
-unsigned console_cache_changed(const uint32_t old_crc[CONSOLE_CRCS],
-                               const uint32_t new_crc[CONSOLE_CRCS]);
+/* What an update compares of a game's index record. */
+typedef struct {
+  uint32_t id, menu, set, crc[CONSOLE_CRCS], set_crc;
+} console_brief_t;
+
+/* The files (bit CONSOLE_CRC_*, or CONSOLE_DROP_SET for the disk set's .SET)
+ * a game's new record invalidates on the card, tiles left out (they are
+ * published in pages: console_cache_tile_stale()). `old` is the game's record
+ * in the letter's old index: every file whose checksum changed, one the new
+ * record no longer has included, and a menu's or a set's under a new id. NULL
+ * when the letter did not have the game: it may come from another letter
+ * with older files, so all it has. */
+#define CONSOLE_DROP_SET CONSOLE_CRCS
+unsigned console_cache_drops(const console_brief_t *old, const console_brief_t *now);
+
+/* True when the tile at `place` of a letter's new index is not the one its
+ * old index had there: the page that holds the place is then stale. */
+bool console_cache_tile_stale(const console_brief_t *olds, int n_olds, int place,
+                              const console_brief_t *now);
 
 /* The order games were last seen in: the CONSOLE_RECENCY_MAX most recent,
  * each with a stamp that grows with every look (0: not in the table, older
@@ -49,6 +63,9 @@ void console_recency_touch(console_recency_t *r, uint32_t id);
 void console_recency_pin(console_recency_t *r, uint32_t id);
 uint16_t console_recency_stamp(const console_recency_t *r, uint32_t id);
 bool console_recency_pinned(const console_recency_t *r, uint32_t id);
+/* The oldest stamp among the `n` last seen (at most 16): files with this
+ * stamp or a newer one are in use, and are never removed. */
+uint16_t console_recency_newest(const console_recency_t *r, int n);
 
 /* The table as a file's bytes ("MDCR", u16 version 1, u16 count, then per
  * game u32 id, u16 stamp, u8 pinned, u8 0) and back. */

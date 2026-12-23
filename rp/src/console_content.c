@@ -382,6 +382,7 @@ bool console_tile_load(char letter, unsigned k, uint32_t id,
 
 static FIL s_tune;
 static bool s_tune_open;
+static unsigned s_tune_number; /* the one open */
 
 static void tune_path(unsigned n, char *path) {
   snprintf(path, PATH_MAX_LEN, "%s/MUSIC/%02u.YMR", s_folder, n);
@@ -408,6 +409,7 @@ bool console_tune_open(unsigned n, console_tune_t *out) {
   tune_path(n, path);
   if (f_open(&s_tune, path, FA_READ) != FR_OK) return false;
   s_tune_open = true;
+  s_tune_number = n;
   uint8_t head[TUNE_HEADER];
   UINT got = 0;
   if (f_read(&s_tune, head, TUNE_HEADER, &got) != FR_OK || got != TUNE_HEADER ||
@@ -421,6 +423,16 @@ bool console_tune_open(unsigned n, console_tune_t *out) {
   text_field(out->name, head + 16, 32);
   text_field(out->author, head + 48, 32);
   return true;
+}
+
+bool console_tune_drop(unsigned n) {
+  char path[PATH_MAX_LEN];
+  if (s_tune_open && s_tune_number == n) { /* FatFs removes no open file */
+    f_close(&s_tune);
+    s_tune_open = false;
+  }
+  tune_path(n, path);
+  return f_unlink(path) == FR_OK;
 }
 
 unsigned console_tune_read(uint8_t *frames, unsigned max) {

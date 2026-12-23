@@ -20,7 +20,7 @@ BUILD := build
 CFLAGS := -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-unknown-pragmas \
           -fsanitize=address,undefined -fno-omit-frame-pointer \
           -fno-sanitize-recover=undefined \
-          -I shim -I $(REPO)/rp/src/include
+          -I shim -I $(REPO)/rp/src/include -I $(REPO)/rp/src/settings
 LDFLAGS := -fsanitize=address,undefined -pthread
 
 C_TESTS := $(patsubst %.c,$(BUILD)/%,$(wildcard test_*.c))

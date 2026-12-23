@@ -1,0 +1,21 @@
+# The player's copy of a game's disk is never replaced (run with --realtime
+# --md-option wifi=off, on a card whose '*' row holds a game already played,
+# such as the one back-where-left.exp leaves, with its PLAY/<set>/D01.rw made
+# 512 bytes longer: another size than the published disk's). Nothing is
+# copied over it, and the game boots from it, read-write. Compare the file in
+# the run's sd/ folder with the one given: the same.
+expect start menu: letter \*, 1 games
+expect session menu: new ST session
+sleep 1
+key space
+expect open menu: FIRE at \* 1, preview of
+sleep 2
+key space
+expect kept launch: 0 bytes to copy
+expect launch menu: launch screen for
+expect ready menu: disks ready to start
+key space
+expect start menu: START
+expect slot launch: drive A slot 1: .*/PLAY/[0-9A-F]+/D[0-9]+.rw
+expect rw Floppy image is read/write
+expect boot DISK READ A: \(0\) - LSECTOR: 0

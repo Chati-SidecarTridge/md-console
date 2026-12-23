@@ -53,6 +53,18 @@
  * worth copying. Apps that need a fixed cadence can add their own
  * sleep_ms / sleep_until call here. */
 
+/* SELECT in the menu restarts the RP: the downloads stop first, so no file is
+ * left open on the card. */
+static void select_restart(void) {
+  console_net_stop();
+  reset_device();
+}
+
+static void select_factory_reset(void) {
+  console_net_stop();
+  reset_deviceAndEraseFlash();
+}
+
 void emul_start() {
   console_launch_t launch;
   if (console_launch_take(&launch)) {
@@ -156,8 +168,8 @@ void emul_start() {
   // press restarts the RP, a press held 10 s is a factory reset (the global
   // settings are erased and Booster then clears every app's settings).
   // select_poll() in the main loop runs them; it never blocks.
-  select_setResetCallback(reset_device);
-  select_setLongResetCallback(reset_deviceAndEraseFlash);
+  select_setResetCallback(select_restart);
+  select_setLongResetCallback(select_factory_reset);
 
   // md-console's menu: the input mode (the keyboard and both joystick
   // ports) and its first state. ESC still leaves to GEM (ikbd.c).

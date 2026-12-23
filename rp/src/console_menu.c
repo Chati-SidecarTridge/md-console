@@ -620,6 +620,7 @@ static void act_launch(const console_action_t *a) {
       mark_played(s_shown.id, game_letter(s_focus));
       console_sync_played(s_shown.set_id);
       console_sync_save_now();
+      console_net_stop(); /* the RP restarts: no file left open on the card */
       console_launch_t launch = {s_shown.id, s_shown.set_id, game_letter(s_focus),
                                  s_shown.game_disk};
       console_launch_go(&launch);

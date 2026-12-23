@@ -26,6 +26,8 @@
 #define RECORD 128u            /* an index record (the layout's version 2) */
 #define INDEX_HEADER 16u
 #define SHARDS_A_PASS 4        /* the removal walk's pace */
+#define KEEP_NEWEST 8          /* games, menus and sets last seen: never removed */
+#define AHEAD_ROOM (8u << 20)  /* look-ahead stops this far above the margin */
 
 typedef enum {
   SYNC_WAIT,    /* for the network, or for the retry time */
@@ -81,6 +83,9 @@ static bool s_free_known;
 static uint64_t s_margin;
 static console_evict_t s_evict;
 static bool s_card_full;   /* below the margin with nothing left to remove */
+static uint32_t s_full_at;     /* since when, */
+static uint16_t s_full_clock;  /* and what had been seen by then */
+static uint16_t s_keep;        /* the removal walk's: this stamp or newer stays */
 static bool s_no_card;     /* no card: nothing is fetched */
 static int s_walk = -1;    /* the removal walk's next shard (0..767), -1 idle */
 
@@ -220,7 +225,11 @@ void console_sync_wrote(uint32_t bytes) {
   s_free = s_free > bytes ? s_free - bytes : 0;
 }
 
-bool console_sync_low_space(void) { return s_free_known && s_free < s_margin; }
+static bool below_margin(void) { return s_free_known && s_free < s_margin; }
+
+/* Look-ahead stops before the margin, so what it fetched is never what the
+ * cache then removes to be fetched again. */
+bool console_sync_low_space(void) { return s_free_known && s_free < s_margin + AHEAD_ROOM; }
 
 bool console_sync_room_to_fill(void) { return s_free_known && s_free > 2u * s_margin; }
 
@@ -250,7 +259,7 @@ static uint32_t hex_id(const char *name, char *ext) {
 static const char *const k_tops[3] = {"GAME", "MENU", "DISK"};
 
 /* One shard folder's files offered to the batch; a played game's disks
- * (pinned) are never offered. */
+ * (pinned) and what was seen last (on screen, or just arrived) never are. */
 static void offer_shard(int n) {
   char path[CONSOLE_PATH_MAX], top[CONSOLE_PATH_MAX];
   path_of(k_tops[n / 256], top);
@@ -261,8 +270,9 @@ static void offer_shard(int n) {
   while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
     char ext[4];
     uint32_t id = hex_id(fi.fname, ext);
-    if (!id || console_recency_pinned(&s_recency, id)) continue;
-    console_evict_offer(&s_evict, id, console_recency_stamp(&s_recency, id), ext);
+    uint16_t stamp = console_recency_stamp(&s_recency, id);
+    if (!id || stamp >= s_keep || console_recency_pinned(&s_recency, id)) continue;
+    console_evict_offer(&s_evict, id, stamp, ext);
   }
   f_closedir(&d);
 }
@@ -348,15 +358,23 @@ static void forget_walked(void) {
 }
 
 /* Below the margin, a few shard folders a pass; after the last, the oldest
- * batch goes. */
-static void removal_step(void) {
+ * batch goes. With nothing to remove the card is full: nothing the menu wants
+ * is fetched, and the folders are walked again only once other games have
+ * been seen, half a minute later at the earliest. */
+static void removal_step(uint32_t now) {
+  if (s_card_full && s_walk < 0 &&
+      (s_recency.clock == s_full_clock || now - s_full_at < RETRY_MS)) {
+    return;
+  }
   if (s_walk < 0) {
     console_evict_init(&s_evict);
+    s_keep = console_recency_newest(&s_recency, KEEP_NEWEST);
     s_walk = 0;
   }
   for (int i = 0; i < SHARDS_A_PASS && s_walk < 3 * 256; i++) offer_shard(s_walk++);
   if (s_walk < 3 * 256) return;
   s_walk = -1;
+  unsigned removed = 0;
   for (int i = 0; i < s_evict.count; i++) {
     const char *top = strcmp(s_evict.kind[i], "MNU") == 0 ? "MENU"
                       : (s_evict.kind[i][0] == 'D' || strcmp(s_evict.kind[i], "SET") == 0) ? "DISK"
@@ -364,87 +382,158 @@ static void removal_step(void) {
     char path[CONSOLE_PATH_MAX];
     console_item_path(top, s_evict.id[i], s_evict.kind[i], path);
     FILINFO fi;
-    if (f_stat(path, &fi) == FR_OK && f_unlink(path) == FR_OK) s_free += fi.fsize;
+    if (f_stat(path, &fi) == FR_OK && f_unlink(path) == FR_OK) {
+      s_free += fi.fsize;
+      removed++;
+    }
   }
   memset(s_present, 0, sizeof s_present); /* some of them are gone */
-  if (s_evict.count) forget_walked();
-  DPRINTF("sync: removed %u old files, %lu MB free\n", (unsigned)s_evict.count,
+  if (removed) forget_walked();
+  DPRINTF("sync: removed %u old files, %lu MB free\n", removed,
           (unsigned long)(s_free >> 20));
-  if (s_evict.count == 0) { /* nothing left to remove: the card is full */
+  if (removed == 0) { /* nothing left to remove */
     if (!s_card_full) DPRINTF("sync: the card is full\n");
-    s_card_full = true;
-    s_free = s_margin;
-  } else {
-    s_card_full = false;
+    s_full_at = now;
+    s_full_clock = s_recency.clock;
   }
+  s_card_full = removed == 0;
 }
 
 /* ---- The catalogue's update ---- */
 
 static void fail(uint32_t now, const char *what) {
+  (void)what; /* the trace's only */
   DPRINTF("sync: %s failed, again in %u s\n", what, (unsigned)(RETRY_MS / 1000));
   s_state = SYNC_WAIT;
   s_retry_at = now + RETRY_MS;
 }
 
-/* Every record's id, menu id and checksums, for the diff (on the heap while
- * it runs). */
-typedef struct {
-  uint32_t id, menu, crc[CONSOLE_CRCS];
-} brief_t;
-
-static int read_briefs(const char *path, brief_t **out) {
-  FIL f;
-  uint8_t r[RECORD];
+/* A letter's index record by record, for the update's comparison. */
+static bool open_index(FIL *f, const char *path, int *count) {
+  uint8_t h[INDEX_HEADER];
   UINT got = 0;
-  *out = NULL;
-  if (f_open(&f, path, FA_READ) != FR_OK) return 0;
-  int n = 0;
-  if (f_read(&f, r, INDEX_HEADER, &got) == FR_OK && got == INDEX_HEADER &&
-      memcmp(r, "MDCI", 4) == 0 && (r[8] | r[9] << 8) == RECORD) {
-    int count = r[6] | r[7] << 8;
-    *out = malloc((size_t)count * sizeof(brief_t) + 1);
-    while (*out && n < count && f_read(&f, r, RECORD, &got) == FR_OK && got == RECORD) {
-      brief_t *b = &(*out)[n++];
-      memcpy(&b->id, r, 4);
-      memcpy(&b->menu, r + 92, 4);
-      memcpy(b->crc, r + 104, sizeof b->crc);
-    }
+  if (f_open(f, path, FA_READ) != FR_OK) return false;
+  if (f_read(f, h, sizeof h, &got) != FR_OK || got != sizeof h ||
+      memcmp(h, "MDCI", 4) != 0 || (h[8] | h[9] << 8) != RECORD) {
+    f_close(f);
+    return false;
   }
-  f_close(&f);
-  return n;
+  *count = h[6] | h[7] << 8;
+  return true;
 }
 
-/* The game files a letter's new index invalidates, deleted: a menu screen by
- * its menu id, a tile page by the game's place in the new index. */
-static void drop_changed(char letter, const char *old_path, const char *new_path) {
+static bool next_brief(FIL *f, console_brief_t *b) {
+  uint8_t r[RECORD];
+  UINT got = 0;
+  if (f_read(f, r, sizeof r, &got) != FR_OK || got != sizeof r) return false;
+  memcpy(&b->id, r, 4);
+  memcpy(&b->menu, r + 92, 4);
+  memcpy(&b->set, r + 100, 4);
+  memcpy(b->crc, r + 104, sizeof b->crc);
+  memcpy(&b->set_crc, r + 124, 4);
+  return true;
+}
+
+/* The old index's records on the heap; false without the memory for them.
+ * None (and true) when it cannot be read: every game is then new to it. */
+static bool read_olds(const char *path, console_brief_t **out, int *n) {
+  FIL f;
+  int count = 0;
+  *out = NULL;
+  *n = 0;
+  if (!open_index(&f, path, &count)) return true;
+  *out = malloc((size_t)count * sizeof **out + 1);
+  while (*out && *n < count && next_brief(&f, &(*out)[*n])) (*n)++;
+  f_close(&f);
+  return *out != NULL;
+}
+
+static int drop_file(const char *path) { return f_unlink(path) == FR_OK ? 1 : 0; }
+
+static int drop_game_files(const console_brief_t *g, unsigned files) {
   static const char *const kind[CONSOLE_CRCS] = {"PIC", "PLY", "TIL", "TXT", "MNU"};
-  brief_t *olds, *news;
-  int no = read_briefs(old_path, &olds), nn = read_briefs(new_path, &news);
+  char path[CONSOLE_PATH_MAX];
   int dropped = 0;
-  for (int i = 0; i < nn; i++) {
-    for (int k = 0; k < no; k++) {
-      if (olds[k].id != news[i].id) continue;
-      unsigned files = console_cache_changed(olds[k].crc, news[i].crc);
-      for (int c = 0; c < CONSOLE_CRCS; c++) {
-        if (!(files & 1u << c)) continue;
-        char path[CONSOLE_PATH_MAX];
-        bool menu = c == CONSOLE_CRC_MNU;
-        if (c == CONSOLE_CRC_TIL) {
-          console_tile_page_path(letter, (unsigned)i / CONSOLE_TILES_A_PAGE, path);
-        } else {
-          console_item_path(menu ? "MENU" : "GAME", menu ? olds[k].menu : news[i].id, kind[c], path);
-        }
-        if (f_unlink(path) == FR_OK) dropped++;
-      }
-      break;
-    }
+  for (int c = 0; c < CONSOLE_CRCS; c++) {
+    if (!(files & 1u << c)) continue;
+    bool menu = c == CONSOLE_CRC_MNU;
+    console_item_path(menu ? "MENU" : "GAME", menu ? g->menu : g->id, kind[c], path);
+    dropped += drop_file(path);
   }
+  if (files & 1u << CONSOLE_DROP_SET) {
+    console_item_path("DISK", g->set, "SET", path);
+    dropped += drop_file(path);
+  }
+  return dropped;
+}
+
+/* The files a letter's new index invalidates, deleted; nothing to do for a
+ * letter's first index. False when they could not be told (no memory): the
+ * old index must then stay, or the old files would pass for current ones. */
+static bool __attribute__((noinline)) drop_changed(char letter, const char *old_path, const char *new_path) {
+  FILINFO fi;
+  FRESULT there = f_stat(old_path, &fi);
+  if (there == FR_NO_FILE || there == FR_NO_PATH) return true;
+  console_brief_t *olds, now;
+  int no, nn = 0, dropped = 0;
+  uint64_t pages = 0; /* the stale tile pages */
+  FIL f;
+  if (there != FR_OK || !read_olds(old_path, &olds, &no)) return false;
+  if (!open_index(&f, new_path, &nn)) {
+    free(olds);
+    return false;
+  }
+  for (int i = 0; i < nn && next_brief(&f, &now); i++) {
+    const console_brief_t *old = NULL;
+    for (int k = 0; k < no && !old; k++) {
+      if (olds[k].id == now.id) old = &olds[k];
+    }
+    dropped += drop_game_files(&now, console_cache_drops(old, &now));
+    if (console_cache_tile_stale(olds, no, i, &now)) pages |= 1ull << (i / CONSOLE_TILES_A_PAGE % 64);
+  }
+  f_close(&f);
   free(olds);
-  free(news);
+  for (int p = 0; p * (int)CONSOLE_TILES_A_PAGE < nn; p++) {
+    char path[CONSOLE_PATH_MAX];
+    if (!(pages & 1ull << (p % 64))) continue;
+    console_tile_page_path(letter, (unsigned)p, path);
+    dropped += drop_file(path);
+  }
   if (dropped) {
     memset(s_present, 0, sizeof s_present);
     DPRINTF("sync: %d changed files dropped\n", dropped);
+  }
+  return true;
+}
+
+/* The same for the tunes: one whose checksum changed under its number. Its own
+ * frame, as read_fresh()'s: gone before commit() goes deep into FatFs. */
+static void __attribute__((noinline)) drop_changed_tunes(const char *fresh) {
+  uint8_t e[80];
+  FIL f;
+  UINT got = 0;
+  int count = console_tunes_count();
+  if (count <= 0 || f_open(&f, fresh, FA_READ) != FR_OK) return;
+  f_lseek(&f, INDEX_HEADER);
+  int dropped = 0;
+  while (f_read(&f, e, sizeof e, &got) == FR_OK && got == sizeof e) {
+    uint32_t crc;
+    memcpy(&crc, e + 8, 4);
+    console_tune_entry_t old;
+    bool same = false;
+    for (int k = 0; k < count && !same; k++) {
+      if (!console_tunes_entry((unsigned)k, &old)) break;
+      if (old.number == e[0]) {
+        same = old.crc == crc;
+        break;
+      }
+    }
+    if (!same && console_tune_drop(e[0])) dropped++;
+  }
+  f_close(&f);
+  if (dropped) {
+    memset(s_present, 0, sizeof s_present);
+    DPRINTF("sync: %d changed tunes dropped\n", dropped);
   }
 }
 
@@ -471,13 +560,18 @@ static int nearest_letter(void) {
 }
 
 /* The letter just fetched: changed game files dropped, its index replaced. */
-static int finish_letter(void) {
+static int __attribute__((noinline)) finish_letter(uint32_t now) {
   int i = s_letter;
   char path[CONSOLE_PATH_MAX], fresh[CONSOLE_PATH_MAX];
   console_index_path(letter_char(i), path);
   snprintf(fresh, sizeof fresh, "%s", path);
   memcpy(fresh + strlen(fresh) - 3, "NEW", 3);
-  drop_changed(letter_char(i), path, fresh);
+  if (!drop_changed(letter_char(i), path, fresh)) {
+    f_unlink(fresh);
+    s_letter = -1;
+    fail(now, "a list's comparison");
+    return -1;
+  }
   f_unlink(path);
   bool ok = f_rename(fresh, path) == FR_OK;
   DPRINTF("sync: the list of %c updated, %u games\n", letter_char(i),
@@ -552,6 +646,7 @@ static void commit(uint32_t now) {
       fail(now, "the tunes' list");
       return;
     }
+    drop_changed_tunes(fresh);
     path_of("MUSIC/TUNES.IDX", path);
     f_unlink(path);
     f_rename(fresh, path);
@@ -586,6 +681,7 @@ static bool on_its_way(const console_want_t *w, int slot) {
 }
 
 static bool serve_wants(uint32_t now) {
+  if (s_card_full) return false; /* no room, and nothing to remove for it */
   for (int i = 0; i < s_nwants; i++) {
     if (on_its_way(&s_wants[i], 1) || console_sync_have(&s_wants[i], !s_wants[i].absent) ||
         failed_lately(&s_wants[i], now)) {
@@ -598,6 +694,7 @@ static bool serve_wants(uint32_t now) {
 
 /* The second slot's file: the most wanted one not on its way in the first. */
 static void serve_second(uint32_t now) {
+  if (s_card_full) return;
   for (int i = 0; i < s_nwants; i++) {
     const console_want_t *w = &s_wants[i];
     if (on_its_way(w, 0) || console_sync_have(w, !w->absent) || failed_lately(w, now)) continue;
@@ -655,7 +752,7 @@ static bool finished(uint32_t now, console_fetch_t r, console_arrival_t *out) {
   if (got == GET_CATALOG) {
     read_catalogue(now);
   } else if (got == GET_LETTER) {
-    int li = finish_letter();
+    int li = finish_letter(now);
     if (li >= 0) {
       out->letter = li;
       out->path[0] = '\0';
@@ -754,7 +851,7 @@ bool console_sync_poll(uint32_t now, console_arrival_t *out) {
     }
   }
   if (!s_get1 && s_get == GET_WANT && console_net_state() == CONSOLE_NET_UP) serve_second(now);
-  if (console_sync_low_space()) removal_step();
+  if (below_margin()) removal_step(now);
   if (s_recency_due || (s_recency.dirty && now - s_saved_at >= SAVE_EVERY_MS)) {
     save_recency(now);
   }

@@ -33,13 +33,36 @@ int main(void) {
   CHECK_EQ(console_cache_letters(NULL, &fresh, &tunes), 0x07FFFFFEu); /* '0' has none */
   CHECK(tunes);
 
-  /* A changed record: the files whose checksum changed, one gone, nothing
-   * for a file the card never had. */
-  uint32_t a[CONSOLE_CRCS] = {0x11, 0x22, 0x33, 0, 0x55};
-  uint32_t b[CONSOLE_CRCS] = {0x11, 0x99, 0x33, 0x44, 0};
-  CHECK_EQ(console_cache_changed(a, b),
-           (1u << CONSOLE_CRC_PLY) | (1u << CONSOLE_CRC_MNU));
-  CHECK_EQ(console_cache_changed(a, a), 0u);
+  /* A changed record: the files whose checksum changed, one gone, one new,
+   * the disk set's file; never the tile, whose page is asked by place. */
+  console_brief_t a = {1, 10, 20, {0x11, 0x22, 0x33, 0, 0x55}, 0x66};
+  console_brief_t b = a;
+  CHECK_EQ(console_cache_drops(&a, &b), 0u);
+  b.crc[CONSOLE_CRC_PLY] = 0x99;
+  b.crc[CONSOLE_CRC_TXT] = 0x44;
+  b.crc[CONSOLE_CRC_TIL] = 0x34;
+  b.crc[CONSOLE_CRC_MNU] = 0;
+  CHECK_EQ(console_cache_drops(&a, &b), (1u << CONSOLE_CRC_PLY) | (1u << CONSOLE_CRC_TXT) |
+                                            (1u << CONSOLE_CRC_MNU));
+  b = a;
+  b.set_crc++;
+  CHECK_EQ(console_cache_drops(&a, &b), 1u << CONSOLE_DROP_SET);
+  b = a;
+  b.menu++;
+  CHECK_EQ(console_cache_drops(&a, &b), 1u << CONSOLE_CRC_MNU);
+  /* New to the letter: all it has, since another letter may have had it. */
+  CHECK_EQ(console_cache_drops(NULL, &a), (1u << CONSOLE_CRC_PIC) | (1u << CONSOLE_CRC_PLY) |
+                                              (1u << CONSOLE_CRC_MNU) | (1u << CONSOLE_DROP_SET));
+
+  /* A tile's place: the same game with the same page, or stale. */
+  console_brief_t olds[2] = {a, a};
+  olds[1].id = 2;
+  CHECK(!console_cache_tile_stale(olds, 2, 0, &a));
+  CHECK(console_cache_tile_stale(olds, 2, 1, &a)); /* another game there */
+  CHECK(console_cache_tile_stale(olds, 2, 2, &a)); /* a place it did not have */
+  b = a;
+  b.crc[CONSOLE_CRC_TIL]++;
+  CHECK(console_cache_tile_stale(olds, 2, 0, &b));
 
   /* Recency: a look moves a game to the newest; an unknown game is the
    * oldest of all. */
@@ -52,6 +75,13 @@ int main(void) {
   CHECK(console_recency_stamp(&r, 300) > console_recency_stamp(&r, 200));
   CHECK_EQ(console_recency_stamp(&r, 999), 0);
   CHECK(r.dirty);
+
+  /* The newest n: 100, 300, 200 from the newest. */
+  CHECK_EQ(console_recency_newest(&r, 1), console_recency_stamp(&r, 100));
+  CHECK_EQ(console_recency_newest(&r, 2), console_recency_stamp(&r, 300));
+  CHECK_EQ(console_recency_newest(&r, 8), console_recency_stamp(&r, 200));
+  console_recency_init(&back);
+  CHECK_EQ(console_recency_newest(&back, 8), 1); /* an unknown file's 0 is never in it */
 
   /* Full: the oldest game not pinned makes room; a pinned one never does. */
   console_recency_init(&r);

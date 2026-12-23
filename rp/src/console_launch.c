@@ -99,7 +99,12 @@ bool console_launch_prepare(uint32_t set_id, const console_set_t *set) {
     FILINFO fi;
     console_launch_rw_path(set_id, i, path);
     s_copy_size[i] = set->disk[i].size;
-    s_copy_needed[i] = f_stat(path, &fi) != FR_OK || fi.fsize != set->disk[i].size;
+    /* A copy there is the player's, saves and all: kept whatever its size (it
+     * took its name only once whole), and never replaced because the card
+     * could not be read. */
+    FRESULT there = f_stat(path, &fi);
+    s_copy_needed[i] = there == FR_NO_FILE || there == FR_NO_PATH;
+    if (there != FR_OK && !s_copy_needed[i]) s_copy_failed = "The card cannot be read";
     if (s_copy_needed[i]) s_copy_total += set->disk[i].size;
   }
   /* PLAY/ and PLAY/<set>/; already there is fine. */
@@ -161,7 +166,6 @@ bool console_launch_prepare_step(uint32_t budget_us, uint64_t *done, uint64_t *t
       s_copy_open = false;
       copy_tmp_path(i, tmp);
       console_launch_rw_path(s_copy_set, i, path);
-      f_unlink(path);
       if (!ok || f_rename(tmp, path) != FR_OK) {
         f_unlink(tmp);
         return copy_fail("The card cannot be written");

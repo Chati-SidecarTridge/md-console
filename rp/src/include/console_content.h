@@ -218,6 +218,11 @@ unsigned console_tune_count(void);
  * `out`. */
 bool console_tune_open(unsigned n, console_tune_t *out);
 
+/* Tune n removed from the card, closed first when it is the one playing (it
+ * then ends): the host has another under its number. False when it was not
+ * there. */
+bool console_tune_drop(unsigned n);
+
 /* The open tune's next frames, at most `max`: how many (0 at its end or on
  * an error). */
 unsigned console_tune_read(uint8_t *frames, unsigned max);
