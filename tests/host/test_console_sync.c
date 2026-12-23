@@ -196,7 +196,7 @@ unsigned int __rom_in_ram_start__[0x4000];
 uint32_t time_us_32(void) { return 0; }
 void console_sound_tunes_changed(void) {}
 SettingsContext *aconfig_getContext(void) { return NULL; }
-SettingsConfigEntry *settings_find_entry(SettingsContext *ctx, const char key[SETTINGS_MAX_KEY_LENGTH]) {
+SettingsConfigEntry *settings_find_entry(SettingsContext *ctx, const char *key) {
   static SettingsConfigEntry margin = {.value = "64"};
   (void)ctx;
   return strcmp(key, ACONFIG_PARAM_CACHE_FREE) == 0 ? &margin : NULL;

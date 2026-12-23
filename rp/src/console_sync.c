@@ -150,7 +150,9 @@ void console_sync_init(bool card) {
       console_recency_load_entry(&s_recency, i, e);
     }
     f_close(&f);
-    if (n < 0) DPRINTF("sync: RECENT.BIN unreadable\n");
+    if (n < 0) {
+      DPRINTF("sync: RECENT.BIN unreadable\n");
+    }
   }
   SettingsConfigEntry *m = settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_CACHE_FREE);
   s_margin = (uint64_t)(m ? atoi(m->value) : 64) * 1024u * 1024u;
@@ -261,9 +263,9 @@ static const char *const k_tops[3] = {"GAME", "MENU", "DISK"};
 /* One shard folder's files offered to the batch; a played game's disks
  * (pinned) and what was seen last (on screen, or just arrived) never are. */
 static void offer_shard(int n) {
-  char path[CONSOLE_PATH_MAX], top[CONSOLE_PATH_MAX];
-  path_of(k_tops[n / 256], top);
-  snprintf(path, sizeof path, "%s/%02X", top, n % 256);
+  char path[CONSOLE_PATH_MAX], name[8];
+  snprintf(name, sizeof name, "%s/%02X", k_tops[n / 256], (unsigned)(uint8_t)n);
+  path_of(name, path);
   DIR d;
   FILINFO fi;
   if (f_opendir(&d, path) != FR_OK) return;
@@ -392,7 +394,9 @@ static void removal_step(uint32_t now) {
   DPRINTF("sync: removed %u old files, %lu MB free\n", removed,
           (unsigned long)(s_free >> 20));
   if (removed == 0) { /* nothing left to remove */
-    if (!s_card_full) DPRINTF("sync: the card is full\n");
+    if (!s_card_full) {
+      DPRINTF("sync: the card is full\n");
+    }
     s_full_at = now;
     s_full_clock = s_recency.clock;
   }
